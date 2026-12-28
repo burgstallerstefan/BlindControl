@@ -128,7 +128,10 @@ const JPG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwY
       eq(size, deg === 180 ? [W, H] : [H, W], `Groesse bei ${deg}`);
       const at = await inner.evaluate(() => { const r = document.querySelector("nav [data-view=setup]").getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
       const [x, y] = deg === 90 ? [at[1], H - at[0]] : deg === 180 ? [W - at[0], H - at[1]] : [W - at[1], at[0]];
-      await page.mouse.click(x, y); await f.locator("#manage").waitFor({ timeout: 5000 });
+      await inner.evaluate(() => { window.taps = []; for (const t of ["pointerdown", "click"]) addEventListener(t, e => taps.push([t, e.clientX, e.clientY, e.target.tagName, e.target.id]), true); });
+      await page.mouse.click(x, y);
+      try { await f.locator("#manage").waitFor({ timeout: 5000 }); }
+      catch { throw Error(`Tippen auf ${at} bei ${deg} kam nicht an: ` + JSON.stringify(await inner.evaluate(() => [taps, [...document.querySelectorAll("dialog[open]")].map(d => d.innerText)]))); }
       const r = await page.locator("#f").boundingBox(); eq([r.x, r.y, r.width, r.height], [0, 0, W, H], `Rahmen bei ${deg}`);
       await page.close();
     }
