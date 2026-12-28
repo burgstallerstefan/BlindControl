@@ -1,0 +1,16 @@
+<!DOCTYPE html><html lang="de"><meta charset="utf-8"><title>Arx</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#0f1720}
+iframe{position:absolute;left:0;top:0;border:0;transform-origin:0 0}
+.g90{width:100vh;height:100vw;transform:translate(0,100vh) rotate(-90deg)}
+.g270{width:100vh;height:100vw;transform:translate(100vw,0) rotate(90deg)}
+.g180{width:100vw;height:100vh;transform:translate(100vw,100vh) rotate(180deg)}</style>
+<iframe id="f"></iframe>
+<script>
+// Zeigt die Oberflaeche gedreht. Die Beruehrung rechnet der Browser selbst um.
+const q=new URLSearchParams(location.search),f=document.getElementById("f");let last=0;
+const load=()=>{last=Date.now();f.src="warten.html?server="+q.get("server")};
+f.className="g"+q.get("grad");load();
+// Lebenszeichen von warten.html und App. Bleibt es aus, neu laden (Fehlerseiten im Rahmen meldet der Browser nicht)
+addEventListener("message",()=>{last=Date.now()});
+setInterval(()=>{if(Date.now()-last>60000)load()},5000);
+</script></html>

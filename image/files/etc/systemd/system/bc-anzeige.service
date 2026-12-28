@@ -22,7 +22,6 @@ StandardError=journal
 UtmpIdentifier=tty7
 UtmpMode=user
 ExecStartPre=+/bin/chvt 7
-ExecStartPre=+/usr/bin/python3 /usr/local/lib/blindcontrol/drehen.py
 ExecStartPre=+/usr/bin/python3 /usr/local/lib/blindcontrol/logo.py
 ExecStart=/usr/local/lib/blindcontrol/kiosk.sh
 Restart=always

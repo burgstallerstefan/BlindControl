@@ -2,6 +2,7 @@
 const $ = (s, r = document) => r.querySelector(s);
 const kiosk = new URLSearchParams(location.search).has("kiosk");
 document.body.classList.toggle("kiosk", kiosk);
+if (kiosk && parent !== window) setInterval(() => parent.postMessage("arx", "*"), 5000); // Lebenszeichen fuer gedreht.html
 const DAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
 let S = null, version = null;
 

@@ -3,7 +3,7 @@
 <div><img src="/opt/blindcontrol/aktuell/server/web/logo.png" alt="Arx"><br><b id="b" hidden>Die Steuerung startet …</b><p id="t"></p></div>
 <script>
 const u="http://"+new URLSearchParams(location.search).get("server");let n=0;
-async function go(){try{const c=new AbortController();setTimeout(()=>c.abort(),3000);
+async function go(){parent.postMessage("arx","*");try{const c=new AbortController();setTimeout(()=>c.abort(),3000);
 await fetch(u+"/api/ping",{signal:c.signal});location.replace(u+"/?kiosk=1")}
 catch{if(n>3)document.getElementById("b").hidden=false;if(++n>60)document.getElementById("t").textContent="Das dauert ungewöhnlich lange. Hilft Warten nicht, den Pi aus- und wieder einschalten.";setTimeout(go,1500)}}
 go();

@@ -33,7 +33,7 @@ PKGS=(
   initramfs-tools zstd e2fsprogs dosfstools cloud-guest-utils fdisk kbd
   network-manager wpasupplicant dnsmasq-base iw wireless-regdb iproute2 iputils-ping nftables
   avahi-daemon libnss-mdns openssh-server sudo nano python3 python3-aiohttp
-  cage wlr-randr python3-gi gir1.2-webkit2-4.1 libgl1-mesa-dri libegl1 libgles2 fonts-inter
+  cage python3-gi gir1.2-webkit2-4.1 libgl1-mesa-dri libegl1 libgles2 fonts-inter
 )
 echo "== Grundsystem"
 mmdebstrap --mode=root --arch=arm64 --variant=minbase --include="${PKGS[*]}" \

@@ -642,9 +642,10 @@ def test_boot_logo_and_rotation(tmp_path, monkeypatch):
     assert len({c for r in rows for c in r}) > 20
     # Bild und Beruehrung muessen gleich drehen: Bildpunkt (x, y) zeigt, was die Beruehrung dort trifft
     small = (3, 2, [[(v, u, 0) for u in range(3)] for v in range(2)])
+    matrix = {"90": "0 -1 1 1 0 0", "180": "-1 0 1 0 -1 1", "270": "0 1 0 -1 0 1"}  # wie gedreht.html, siehe stories.js
     for angle in ("0", "90", "180", "270"):
         pw, ph, out = logo.turn(*small, angle)
-        a, b, c, d, e, f = map(int, drehen.MATRIX.get(angle, "1 0 0 0 1 0").split())
+        a, b, c, d, e, f = map(int, matrix.get(angle, "1 0 0 0 1 0").split())
         for y in range(ph):
             for x in range(pw):
                 px, py = (x + 0.5) / pw, (y + 0.5) / ph

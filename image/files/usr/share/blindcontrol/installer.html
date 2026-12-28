@@ -37,7 +37,7 @@ const SRC={card:["Bisherige Einstellungen behalten","Zuletzt von einer SD-Karte 
 async function choose(){let list=[];if(role==="server")try{list=(await(await fetch("/api/check",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"})).json()).sources}catch{}
 source=list[0]||"empty";const all=role==="server"?[...list,"empty"]:[];
 $("src").replaceChildren(...all.map(k=>{const b=document.createElement("button"),t=document.createElement("b"),u=document.createElement("span");t.textContent=SRC[k][0];u.textContent=SRC[k][1];b.append(t,u);b.className=k===source?"on":"";b.onclick=()=>{source=k;[...$("src").children].forEach(x=>x.className=x===b?"on":"")};return b}));ask=true;draw()}
-async function poll(){try{S=await(await fetch("/api/state")).json();draw()}catch{}}
+async function poll(){parent.postMessage("arx","*");try{S=await(await fetch("/api/state")).json();draw()}catch{}}
 document.querySelectorAll("[data-r]").forEach(b=>b.onclick=()=>{role=b.dataset.r;b.disabled=true;choose()});
 $("no").onclick=()=>{ask=false;draw()};$("yes").onclick=()=>{ask=retry=false;post("install",{role,source})};
 $("again").onclick=()=>{retry=true;ask=false;draw()};$("re").onclick=()=>post("reboot");

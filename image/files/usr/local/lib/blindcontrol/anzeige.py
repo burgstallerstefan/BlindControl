@@ -1,35 +1,31 @@
 #!/usr/bin/python3
 """Vollbild-Browser fuer die Oberflaeche. Laedt nach Fehlern und Abstuerzen von selbst neu."""
 import os
-import subprocess
 
 import gi
 
+gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
 gi.require_version("WebKit2", "4.1")
 from gi.repository import Gdk, GLib, Gtk, WebKit2  # noqa: E402
 
 import drehen  # noqa: E402
 
-ANGLE = drehen.angle()
+PAGES = "file:///usr/share/blindcontrol/"
+SERVER = "?server=" + os.environ.get("BC_SERVER", "127.0.0.1")
 
 
-def turn():
-    """Dreht das Bild auf allen angeschlossenen Bildschirmen."""
-    try:
-        out = subprocess.run(["wlr-randr"], capture_output=True, text=True, timeout=20).stdout
-        for line in out.splitlines():
-            if line and not line[0].isspace():
-                subprocess.run(["wlr-randr", "--output", line.split()[0], "--transform",
-                                "normal" if ANGLE == "0" else ANGLE], timeout=20)
-    except (OSError, subprocess.SubprocessError) as e:
-        print(f"Drehen: {e!r}", flush=True)
+def show(*_):
+    """Gedreht wird im Browser (gedreht.html): cage stuerzt ab, wenn man den Bildschirm selbst drehen laesst."""
+    angle = drehen.angle()
+    view.load_uri(PAGES + ("warten.html" + SERVER if angle == "0" else f"gedreht.html{SERVER}&grad={angle}"))
+    return False
 
 
 def wish(_manager, result):
-    """Die Oberflaeche meldet die in der App eingestellte Drehung. Neu starten dreht Bild und Beruehrung."""
+    """Die Oberflaeche meldet die in der App eingestellte Drehung."""
     value = result.get_js_value().to_string()
-    if value not in ("0", "90", "180", "270") or value == ANGLE:
+    if value not in ("0", "90", "180", "270") or value == drehen.angle():
         return
     try:
         with open(drehen.CHOICE + ".neu", "w", encoding="ascii") as f:
@@ -39,12 +35,7 @@ def wish(_manager, result):
         os.replace(drehen.CHOICE + ".neu", drehen.CHOICE)
     except OSError as e:
         return print(f"Drehung nicht gespeichert: {e}", flush=True)
-    Gtk.main_quit()
-
-
-if ANGLE != "0":
-    turn()
-START = "file:///usr/share/blindcontrol/warten.html?server=" + os.environ.get("BC_SERVER", "127.0.0.1")
+    GLib.idle_add(show)
 
 
 ctx = WebKit2.WebContext.new_ephemeral()
@@ -59,7 +50,7 @@ view.get_settings().set_enable_write_console_messages_to_stdout(True)
 
 
 def restart(*_):
-    GLib.timeout_add_seconds(2, lambda: view.load_uri(START) and False)
+    GLib.timeout_add_seconds(2, show)
     return True
 
 
@@ -74,5 +65,5 @@ win.get_style_context().add_provider(css, Gtk.STYLE_PROVIDER_PRIORITY_USER)
 win.add(view)
 win.fullscreen()
 win.show_all()
-view.load_uri(START)
+show()
 Gtk.main()

@@ -117,6 +117,22 @@ const JPG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwY
     await nav(phone, "setup"); await phone.click("#do-rotate"); await phone.locator("#dlg .chips button", { hasText: /^90°$/ }).click(); await phone.locator("#dlg .primary").click();
     await touch.waitForFunction(() => window.gedreht === "90"); eq((await state()).screen.mode, "both", "uebrige Einstellung"); await call("PUT", "screen", { rotate: 0 }); await touch.waitForFunction(() => window.gedreht === "0"); await nav(phone, "plans");
   });
+  await story("Gedrehter Touchscreen: Bild und Beruehrung passen zusammen", async () => {
+    const file = "file://" + require("path").resolve(__dirname, "../image/files/usr/share/blindcontrol/gedreht.html"), W = 1024, H = 600;
+    // Gleiche Umrechnung wie beim Logo (test_boot_logo_and_rotation)
+    for (const deg of [90, 180, 270]) {
+      const page = await b.newPage({ viewport: { width: W, height: H } });
+      await page.goto(`${file}?server=${new URL(U).host}&grad=${deg}`);
+      const f = page.frameLocator("#f"); await f.locator("nav [data-view=setup]").waitFor();
+      const inner = page.frames().find(x => x.url().includes("kiosk")), size = await inner.evaluate(() => [innerWidth, innerHeight]);
+      eq(size, deg === 180 ? [W, H] : [H, W], `Groesse bei ${deg}`);
+      const at = await inner.evaluate(() => { const r = document.querySelector("nav [data-view=setup]").getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
+      const [x, y] = deg === 90 ? [at[1], H - at[0]] : deg === 180 ? [W - at[0], H - at[1]] : [W - at[1], at[0]];
+      await page.mouse.click(x, y); await f.locator("#manage").waitFor({ timeout: 5000 });
+      const r = await page.locator("#f").boundingBox(); eq([r.x, r.y, r.width, r.height], [0, 0, W, H], `Rahmen bei ${deg}`);
+      await page.close();
+    }
+  });
   await story("Zeitplan ohne Tage wird verstaendlich abgelehnt", async () => {
     await phone.click("#plan-new"); for (const d of ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]) await phone.locator("#dlg .chips button", { hasText: new RegExp(`^${d}$`) }).click();
     await phone.locator("#dlg .primary").click(); await phone.waitForSelector("#toast.show >> text=mindestens einen Tag"); await phone.click("#dlg >> text=Abbrechen"); eq((await state()).schedules.length, 1, "Anzahl");

@@ -44,7 +44,8 @@ async def guard(request, handler):
         return web.json_response({"error": str(e)}, status=502)
     if not resp.prepared:
         resp.headers.setdefault("Cache-Control", "no-cache")
-        resp.headers["X-Frame-Options"] = "DENY"
+        if not (request.path == "/" and request.remote in ("127.0.0.1", "::1")):  # der eigene Touchscreen zeigt sie gedreht im Rahmen
+            resp.headers["X-Frame-Options"] = "DENY"
     return resp
 
 
