@@ -43,6 +43,8 @@ Am Touchscreen oder im Browser unter `http://192.168.10.2` (oft auch `http://bli
 
 **Zeitpläne** laufen nach Uhrzeit oder nach Sonnenauf- und -untergang, auf Wunsch versetzt („30 Min. nach Sonnenuntergang“) und begrenzt („nicht früher als 07:00“). Dafür einmal den **Standort** wählen, gerechnet wird ohne Internet. Ohne Internet muss die Uhr nach einem Stromausfall unter „Zeitpläne“ gestellt werden.
 
+**Störungen:** Ist ein Shelly, der Repeater oder das Internet-WLAN nicht erreichbar, erscheint oben eine rote Leiste. Antippen oder herunterziehen zeigt alle Einzelheiten, das betroffene Fenster ist ausgegraut. Unter *Einstellungen → Verbindungen* steht, wie viele Shellys verbunden sind und ob der Repeater da ist.
+
 **Sperrbildschirm:** Zeigt nach einigen Minuten abwechselnd ein eigenes Foto mit kleiner Uhr und eine große Uhr mit Wetter und nächster Fahrt. Ein Tipp weckt auf, ohne etwas zu bedienen. Nachts erscheint nur eine gedimmte Uhr. Fotos am Handy unter *Einstellungen → Sperrbildschirm* hinzufügen oder vor der Installation als JPEG (bis 3 MB) in den Ordner `fotos` auf dem Stick legen. Das Wetter kommt von [Open-Meteo](https://open-meteo.com) (CC BY 4.0); dafür wird der auf etwa 1 km gerundete Standort übertragen.
 
 ## Internet und Updates

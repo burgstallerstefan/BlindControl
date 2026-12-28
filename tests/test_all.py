@@ -415,6 +415,24 @@ async def test_screen_photos_weather(world):
     assert m.photos.names() == [] and (await c.get("/api/photos/" + name)).status == 404
 
 
+async def test_repeater_status(world):
+    m, c, dev = world
+    state = lambda: m.snapshot()["repeater"]
+    assert state() is None
+    await c.post("/api/repeater", json={})  # der eigene Rechner zaehlt nicht
+    assert state() is None
+    m.repeater_alive()
+    assert state() is True
+    m.repeater_seen -= 61
+    assert state() is False
+    m.repeater_seen = None  # Neustart des Main-Pi: erst Zeit zum Hochfahren
+    assert state() is True
+    m.started -= 200
+    assert state() is False
+    await c.delete("/api/repeater", json={})
+    assert state() is None
+
+
 async def test_internet(world):
     m, c, dev = world
     j = await job(m, c, "internet/scan")

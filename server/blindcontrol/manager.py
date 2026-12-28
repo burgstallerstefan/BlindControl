@@ -55,6 +55,8 @@ class Manager:
         self.net = {"lan": False, "stick": False, "wlan": False, "ssid": ""}
         self.session = None
         self.batch = 0
+        self.repeater_seen = None  # letztes Lebenszeichen, monoton
+        self.started = time.monotonic()
         self.photos = Photos(os.path.dirname(store.path))
         self.weather = None
         self.weather_try = 0
@@ -115,6 +117,7 @@ class Manager:
                 "error": r.error})
         now = datetime.now()
         return {"next": self.next_run(now), "sun": self.sun_info(now),
+                "repeater": self.repeater(),
                 "screen": self.store.settings["screen"], "photos": self.photos.names(), "weather": self.weather,
                 "today": [self._today(sc, now) for sc in self.store.schedules], "location": self.store.settings["location"],
                 "auto_update": self.store.settings["auto_update"], "update": self.update_info(), "net": self.net,
@@ -736,6 +739,27 @@ class Manager:
         if net != self.net:
             self.net = net
             self.notify()
+
+    def repeater(self):
+        """None = nie einer verbunden, sonst True/False. Nach dem Start bekommt er drei Minuten Zeit."""
+        if not self.store.settings["repeater"]:
+            return None
+        now = time.monotonic()
+        return now - (self.repeater_seen or self.started + 120) < 60
+
+    def repeater_alive(self):
+        fresh = self.repeater() is not True or self.repeater_seen is None
+        self.repeater_seen = time.monotonic()
+        if not self.store.settings["repeater"]:
+            self.store.settings["repeater"] = True
+            self.store.save()
+        if fresh:
+            self.notify()
+
+    def forget_repeater(self):
+        self.store.settings["repeater"], self.repeater_seen = False, None
+        self.store.save()
+        self.notify()
 
     def set_screen(self, d):
         cur = self.store.settings["screen"]

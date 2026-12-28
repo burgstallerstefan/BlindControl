@@ -239,6 +239,20 @@ async def location(request):
     return ok()
 
 
+@routes.post("/api/repeater")
+async def repeater_alive(request):
+    """Lebenszeichen des Touchscreens. Ein abgezogenes Kabel faellt so nach einer Minute auf."""
+    if request.remote not in ("127.0.0.1", "::1"):
+        request.app[MGR].repeater_alive()
+    return ok()
+
+
+@routes.delete("/api/repeater")
+async def repeater_forget(request):
+    request.app[MGR].forget_repeater()
+    return ok()
+
+
 @routes.put("/api/screen")
 async def screen(request):
     request.app[MGR].set_screen(await body(request))

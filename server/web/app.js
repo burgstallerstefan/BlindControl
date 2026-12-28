@@ -117,7 +117,7 @@ function drawLock() {
   if (lock.hidden) return;
   const m = S.screen.mode, w = ["both", "weather"].includes(m) && S.weather;
   lock.classList.toggle("black", m === "black"); lock.classList.toggle("night", S.sun.sky === "night");
-  $("#lock-time").textContent = S.clock.text; $("#lock-date").textContent = longDate(); $("#lock-next").textContent = $("#next").textContent;
+  $("#lock-time").textContent = S.clock.text; $("#lock-date").textContent = longDate(); const al = alarms().length; $("#lock-next").textContent = [al && (al === 1 ? "1 Störung" : `${al} Störungen`), $("#next").textContent].filter(Boolean).join(". ");
   const min = +S.clock.text.slice(3); // wandert leicht, damit sich nichts einbrennt
   $(".face", lock).style.transform = `translate(${(min % 5) * 4 - 8}px,${-(min % 4) * 4}px)`;
   if (changed("lockw", [w, S.clock.date])) $("#lock-weather").replaceChildren(...(w ? [
@@ -165,6 +165,37 @@ $("#photo-file").onchange = async e => {
   if (done) { toast(done === 1 ? "Foto hinzugefügt" : `${done} Fotos hinzugefügt`); setTimeout(screenDialog, 400); }
 };
 document.querySelectorAll("[data-all]").forEach(b => b.onclick = () => api("POST", "all/" + b.dataset.all, {}));
+
+/* ---------- Stoerungen ---------- */
+function alarms() {
+  const list = S.blinds.filter(b => b.online === false || b.error).map(b => [b.name, b.online === false ? `${status(b)}. Hat der Shelly Strom? (${b.ip})` : b.error]);
+  if (S.repeater === false) list.push(["Repeater", "Nicht verbunden. Ist er eingeschaltet, und steckt das LAN-Kabel?", el("button", { onclick: () => confirmBox("Repeater entfernen", "Nur sinnvoll, wenn es keinen zweiten Pi mehr gibt. Meldet er sich wieder, erscheint er von selbst.", "Entfernen", () => api("DELETE", "repeater")) }, "Entfernen")]);
+  if (S.net.ssid && !S.net.wlan && !S.net.lan) list.push(["Internet", `${S.net.ssid} ist nicht erreichbar. Rollläden und Zeitpläne laufen trotzdem.`]);
+  if (!S.clock.ok) list.push(["Uhrzeit", "Nicht bestätigt, Zeitpläne pausieren."]);
+  return list;
+}
+function openAlarm(on) { $("#alarm-list").hidden = !on; $("#alarm-bar").setAttribute("aria-expanded", String(on)); }
+function renderAlarm() {
+  const list = alarms(), seenNow = S.blinds.filter(b => b.online).length, n = S.blinds.length;
+  $("#alarm").hidden = !list.length;
+  if (!list.length) openAlarm(false);
+  $("#alarm-text").textContent = list.length === 1 ? `${list[0][0]}: ${list[0][1].split(". ")[0].replace(/\.$/, "")}` : `${list.length} Störungen: ${list.map(a => a[0]).join(", ")}`;
+  if (changed("alarm", list.map(a => a.slice(0, 2)))) $("#alarm-list").replaceChildren(...list.map(([t, d, b]) => el("div", { class: "item" }, el("span", {}, el("b", {}, t), el("small", {}, d)), b)));
+  const line = (state, t, d) => el("div", { class: "item" }, el("i", { class: "dot " + state }), el("span", {}, el("b", {}, t), el("small", {}, d)));
+  const net = S.net.lan || S.net.wlan;
+  if (changed("links", [seenNow, n, S.repeater, net, S.net.ssid])) $("#links").replaceChildren(
+    line(!n ? "none" : seenNow < n ? "bad" : "", "Shellys", n ? `${seenNow} von ${n} verbunden` : "Noch keine angelegt"),
+    line(S.repeater == null ? "none" : S.repeater ? "" : "bad", "Repeater", S.repeater == null ? "Hat sich noch nie gemeldet" : S.repeater ? "Verbunden" : "Nicht verbunden"),
+    line(net ? "" : S.net.ssid ? "bad" : "none", "Internet", net ? "Verbunden" : "Nicht verbunden, wird nur für Wetter, Uhrzeit und Updates gebraucht"));
+}
+{ // antippen oder herunterziehen
+  const bar = $("#alarm-bar"); let y = null, dragged = false;
+  bar.onpointerdown = e => { y = e.clientY; dragged = false; bar.setPointerCapture(e.pointerId); };
+  bar.onpointermove = e => { if (y != null && Math.abs(e.clientY - y) > 18) { dragged = true; openAlarm(e.clientY > y); } };
+  bar.onpointerup = bar.onpointercancel = () => y = null;
+  bar.onclick = () => { if (!dragged) openAlarm($("#alarm-list").hidden); };
+}
+if (kiosk) { const alive = () => fetch("/api/repeater", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).catch(() => {}); alive(); setInterval(alive, 15000); }
 
 /* ---------- Karten ---------- */
 const longDate = (w = "long") => new Date(S.clock.date + "T12:00").toLocaleDateString("de-AT", { weekday: w, day: "numeric", month: "long" });
@@ -224,6 +255,7 @@ function render() {
     c.name.textContent = b.name; c.st.textContent = status(b);
     c.root.classList.toggle("moving", ["opening", "closing", "calibrating"].includes(b.state));
     c.root.classList.toggle("bad", b.online === false || !!b.error);
+    c.root.classList.toggle("gone", b.online === false);
     c.root.classList.toggle("unknown", b.pos == null);
     if (!c.drag) paint(c, b.pos);
   }
@@ -231,7 +263,7 @@ function render() {
   $("#summary").textContent = [`${n} ${n === 1 ? "Rollladen" : "Rollläden"}`, mv && `${mv} in Bewegung`, off && `${off} nicht erreichbar`].filter(Boolean).join(", ");
   $("#empty").hidden = n > 0; $("#all").hidden = n === 0;
   $("#screen-text").textContent = S.screen.after ? `${MODES[S.screen.mode]}, nach ${S.screen.after} Min.` : "Aus";
-  drawLock(); renderPlans(); renderSetup();
+  renderAlarm(); drawLock(); renderPlans(); renderSetup();
 }
 /* Listen nur bei echter Aenderung neu bauen, sonst gehen Beruehrungen verloren */
 const seen = {};
