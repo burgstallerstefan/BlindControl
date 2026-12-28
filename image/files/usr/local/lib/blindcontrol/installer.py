@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Installiert das laufende System vom USB-Stick auf die SD-Karte."""
 import ctypes
+import beruehrung
 import glob
 import json
 import os
@@ -365,7 +366,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/ping":
             self.reply(200, {"ok": True})
         elif path == "/api/state":
-            self.reply(200, state | {"card": slot.look()})
+            self.reply(200, state | {"card": slot.look(), "touch": beruehrung.look()})
         else:
             self.reply(404, {})
 
@@ -400,6 +401,7 @@ def automatic(role):
 
 if __name__ == "__main__":
     PAGE_DATA = open(PAGE, "rb").read()
+    beruehrung.start()
     if os.environ.get("BC_AUTO"):
         threading.Thread(target=automatic, args=(os.environ["BC_AUTO"],), daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", 80), Handler).serve_forever()

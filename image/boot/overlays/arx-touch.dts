@@ -64,7 +64,7 @@
 				ti,x-max = /bits/ 16 <3900>;
 				ti,y-max = /bits/ 16 <3900>;
 				ti,pressure-min = /bits/ 16 <0>;
-				ti,pressure-max = /bits/ 16 <255>;
+				ti,pressure-max = /bits/ 16 <0xFFFF>; /* 255 verwirft leichte Beruehrungen */
 				ti,x-plate-ohms = /bits/ 16 <150>;
 			};
 		};

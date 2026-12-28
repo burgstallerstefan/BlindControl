@@ -8,6 +8,8 @@ from datetime import datetime
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
+sys.path.append("image/files/usr/local/lib/blindcontrol")
+
 from blindcontrol.app import make_app
 from blindcontrol.config import Settings
 from blindcontrol.manager import Manager
@@ -361,6 +363,17 @@ def test_installer_role_file():
     text = "# x\r\nrolle=installer\r\nautomatisch=server\r\nhotspot_passwort=geheim123\r\n"
     assert ns["set_role"](text, "server") == "# x\r\nrolle=server\r\nautomatisch=\r\nhotspot_passwort=geheim123\r\n"
     assert "geheim" not in ns["set_role"](text, "repeater")
+
+
+def test_touch_status():
+    """Die Zeile im Installer liest Signale und Stiftleitung richtig ab."""
+    import beruehrung
+    irq = " 55:          0          0          0          0  bcm2836-timer   1 Edge      arch_timer\n" \
+          " 74:          7          1          0          0  pinctrl-bcm2835  25 Edge      spi0.1\n"
+    gpio = " gpio-537 (                    |pendown             ) in  %s IRQ ACTIVE LOW\n"
+    assert beruehrung.parse(irq, gpio % "hi") == (8, False)
+    assert beruehrung.parse(irq, gpio % "lo") == (8, True)
+    assert beruehrung.parse("", "") == (None, None)
 
 
 def test_installer_loose_card(monkeypatch):
