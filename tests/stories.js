@@ -88,7 +88,7 @@ const JPG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwY
   });
   await story("Zeitplan: 30 Min. nach Sonnenuntergang, Standort fehlt noch", async () => {
     await nav(touch, "plans"); await touch.click("#plan-new"); await touch.click("#dlg .seg >> text=Untergang");
-    await touch.locator("#dlg .chips button", { hasText: "Graz" }).click();
+    await touch.locator("#dlg .places button", { hasText: "Graz" }).click();
     await touch.waitForSelector("#dlg >> text=Neuer Zeitplan"); for (let i = 0; i < 6; i++) await touch.click("#dlg [aria-label='Später']");
     await touch.locator("#dlg .chips button", { hasText: "Schließen" }).click(); await touch.locator("#dlg .primary").click();
     const s = await until(async () => { const s = await state(); return s.schedules.length === 1 && s; }, "gespeichert");
@@ -136,6 +136,48 @@ const JPG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwY
       await page.close();
     }
   });
+  await story("Zitternder Touchscreen: ein Tipp ist genau ein Klick, Wischen keiner", async () => {
+    const c = await b.newContext({ viewport: { width: 800, height: 480 }, hasTouch: true }), p = await c.newPage(), cdp = await c.newCDPSession(p); p.setDefaultTimeout(5000);
+    await p.goto(U + "/?kiosk=1"); await p.waitForSelector("#time:not(:text('--:--'))");
+    await p.evaluate(() => { window.clicks = 0; document.querySelector("nav").addEventListener("click", () => clicks++); });
+    const finger = async (type, x, y) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] }), wait = ms => p.waitForTimeout(ms);
+    const tap = async (sel, moves) => { const r = await p.locator(sel).boundingBox(), x = r.x + r.width / 2, y = r.y + r.height / 2; await finger("touchStart", x, y); for (const [dx, dy] of moves) await finger("touchMove", x + dx, y + dy); await finger("touchEnd"); return [x, y]; };
+    await tap("nav [data-view=setup]", []); await p.waitForSelector("#setup:visible"); await wait(400); eq(await p.evaluate(() => clicks), 1, "ruhiger Tipp");
+    await tap("nav [data-view=plans]", [[9, -12], [-8, 14], [15, 3]]); await p.waitForSelector("#plan-new:visible"); await wait(400); eq(await p.evaluate(() => clicks), 2, "zittriger Tipp");
+    const [x, y] = await tap("nav [data-view=home]", []); await finger("touchStart", x, y); await finger("touchEnd"); await wait(400); eq(await p.evaluate(() => clicks), 3, "geprellter Tipp");
+    await tap("nav [data-view=setup]", [[0, -20], [0, -45], [0, -70]]); await wait(400); eq(await p.evaluate(() => clicks), 3, "Wischen");
+    await tap("nav [data-view=setup]", []); await p.waitForSelector("#setup:visible"); await wait(200);
+    // Beim Schieben geht der Finger kurz verloren, und ein Wert springt: kein Klick, es wird weitergeschoben
+    await p.evaluate(() => { window.wrong = 0; document.querySelector("#page").addEventListener("click", () => wrong++); });
+    const top = () => p.evaluate(() => document.querySelector("#page").scrollTop);
+    await finger("touchStart", 400, 420); for (const y of [414, 408]) await finger("touchMove", 400, y); await finger("touchEnd"); await wait(30);
+    await finger("touchStart", 402, 400); for (const y of [380, 350, 320]) { await finger("touchMove", 400, y); await wait(15); }
+    await finger("touchMove", 90, 40); await finger("touchMove", 400, 300); await finger("touchEnd"); await wait(40);
+    const mid = await top(); await finger("touchStart", 398, 290); for (const y of [270, 240, 210]) { await finger("touchMove", 400, y); await wait(15); } await finger("touchEnd"); await wait(150);
+    await finger("touchStart", 400, 205); await finger("touchEnd"); await wait(500);
+    const low = await top(); if (mid < 50 || mid > 140 || low < mid + 50) throw Error(`Schieben mit Aussetzern: ${mid}, ${low}`);
+    eq(await p.evaluate(() => wrong), 0, "Klick beim Schieben"); if (!await p.locator("#setup").isVisible() || await p.locator("dialog[open]").count()) throw Error("beim Schieben etwas geoeffnet");
+    await c.close();
+  });
+  await story("Gedreht am Touchscreen: Tippen, Schieben und Ziehen in die richtige Richtung", async () => {
+    const file = "file://" + require("path").resolve(__dirname, "../image/files/usr/share/blindcontrol/gedreht.html"), W = 800, H = 480;
+    for (const deg of [90, 180, 270]) {
+      const c = await b.newContext({ viewport: { width: W, height: H }, hasTouch: true }), p = await c.newPage(), cdp = await c.newCDPSession(p); p.on("pageerror", e => errors.push(e.message));
+      await p.goto(`${file}?server=${new URL(U).host}&grad=${deg}`);
+      const f = p.frameLocator("#f"); await f.locator("#time:not(:text('--:--'))").waitFor(); const app = p.frames().find(x => x.url().includes("kiosk"));
+      const glass = (x, y) => deg === 90 ? { x: y, y: H - x } : deg === 180 ? { x: W - x, y: H - y } : { x: W - y, y: x };
+      const swipe = async (x, y, moves) => { const send = (type, q) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: q ? [glass(...q)] : [] }); await send("touchStart", [x, y]); for (const [dx, dy] of moves) { await send("touchMove", [x + dx, y + dy]); await p.waitForTimeout(20); } await send("touchEnd"); await p.waitForTimeout(250); };
+      const mid = sel => app.evaluate(s => { const r = document.querySelector(s).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }, sel);
+      await swipe(...await mid(".card .win"), [[0, -8], [0, -20], [0, -32]]); // Ziehen am Fenster stellt die Position ein
+      await swipe(...await mid("nav [data-view=setup]"), [[8, -9], [-6, 11]]); await f.locator("#setup").waitFor({ timeout: 5000 });
+      const top = () => app.evaluate(() => document.querySelector("#page").scrollTop);
+      eq(await top(), 0, "Anfang"); await swipe(...await mid("#page"), [[0, -30], [0, -60], [0, -90], [0, -120]]); const low = await top();
+      if (low < 80) throw Error(`Schieben nach oben bei ${deg}: ${low}`);
+      await swipe(...await mid("#page"), [[0, 30], [0, 60], [0, 90]]); if (await top() >= low) throw Error(`Schieben nach unten bei ${deg}`);
+      await c.close();
+    }
+    await call("POST", "all/stop", {});
+  });
   await story("Zeitplan ohne Tage wird verstaendlich abgelehnt", async () => {
     await phone.click("#plan-new"); for (const d of ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]) await phone.locator("#dlg .chips button", { hasText: new RegExp(`^${d}$`) }).click();
     await phone.locator("#dlg .primary").click(); await phone.waitForSelector("#toast.show >> text=mindestens einen Tag"); await phone.click("#dlg >> text=Abbrechen"); eq((await state()).schedules.length, 1, "Anzahl");
@@ -150,6 +192,12 @@ const JPG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwY
     await nav(touch, "home"); await touch.waitForSelector("#alarm:visible >> text=Keller"); await touch.click("#alarm-bar"); await touch.waitForSelector("#alarm-list >> text=Hat der Shelly Strom");
     await touch.locator(".card.gone", { hasText: "Keller" }).waitFor(); await touch.click("#alarm-bar"); await touch.click("[data-all=open]"); await touch.waitForSelector("#toast.show >> text=Keller", { timeout: 15000 });
     if (!["opening", "open", "stopped"].includes((await blind("Büro")).state)) throw Error("Büro faehrt nicht");
+    if (await touch.locator("#alarm-list").isVisible()) await touch.click("#alarm-bar");
+    await touch.click("#alarm-x"); await touch.waitForSelector("#alarm", { state: "hidden" }); await phone.waitForSelector("#alarm", { state: "hidden" });
+    await touch.waitForSelector("nav .fault"); await nav(touch, "setup"); await touch.locator("#faults .item", { hasText: "Keller" }).waitFor();
+    eq(await touch.evaluate(() => [...document.querySelectorAll("nav button")].every(b => b.scrollWidth <= b.clientWidth)), true, "Leiste passt");
+    if (OUT) await touch.screenshot({ path: `${OUT}/ausgeblendet.png` });
+    await touch.click("#faults >> text=Wieder anzeigen"); await touch.waitForSelector("#alarm:visible >> text=Keller"); if (OUT) await touch.screenshot({ path: `${OUT}/balken.png` }); await nav(touch, "home");
     await call("DELETE", "blinds/" + (await blind("Keller")).id); await touch.waitForSelector("#alarm", { state: "hidden" });
   });
   await story("Sperrbildschirm: Tipp weckt nur auf", async () => {

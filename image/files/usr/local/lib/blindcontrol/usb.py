@@ -2,9 +2,13 @@
 """Kopiert das Backup auf den angesteckten USB-Stick oder von dort (als root, gestartet von bc-usb.path)."""
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import time
+
+import diagnose
 
 DIR = os.environ.get("BC_USB_DIR", "/var/lib/blindcontrol/usb")
 MNT = "/run/bc-usb"
@@ -73,8 +77,55 @@ def load(mnt):
     os.chown(target, os.stat(DIR).st_uid, os.stat(DIR).st_gid)
 
 
+def private(path):
+    """Neue Datei im Ordner des Servers, die nur er lesen darf."""
+    if os.path.lexists(path):
+        os.remove(path)
+    f = os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "w+b")
+    os.fchown(f.fileno(), os.stat(DIR).st_uid, os.stat(DIR).st_gid)
+    return f
+
+
+def app_state():
+    """Zustand der App, den der Server dazulegt."""
+    try:
+        with os.fdopen(plain(DIR + "/zustand.json"), encoding="utf-8") as f:
+            return f.read(MAX)
+    except OSError:
+        return ""
+
+
+def report(mnt):
+    """Diagnose auf den Stick."""
+    if shutil.disk_usage(mnt).free < 40 * 2**20:
+        raise Problem("Auf dem USB-Stick ist zu wenig Platz")
+    with open(f"{mnt}/{time.strftime('Arx-Diagnose-%Y-%m-%d-%H%M')}.zip", "w+b") as f:
+        diagnose.pack(f, app_state())
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def ssh(password):
+    """Fernzugriff bis zum Ausschalten oder zum naechsten Neustart. Ohne Passwort aus."""
+    if password:
+        if not re.fullmatch(r"[a-z0-9-]{12,30}", password):
+            raise Problem("Ungültiges Passwort")
+        subprocess.run(["ssh-keygen", "-A"], check=True, capture_output=True)
+        subprocess.run(["chpasswd"], input=f"pi:{password}\n", text=True, check=True, capture_output=True)
+        subprocess.run(["systemctl", "start", "ssh.service"], check=True, capture_output=True)
+    else:
+        subprocess.run(["systemctl", "stop", "ssh.socket", "ssh.service"], check=True, capture_output=True)
+        subprocess.run(["passwd", "-l", "pi"], check=True, capture_output=True)
+
+
 def work(order):
-    if order not in ("save", "load"):
+    if order.split(" ")[0] == "ssh":
+        return ssh(order[4:])
+    if order == "diagnose":  # zum Herunterladen, ohne Stick
+        with private(DIR + "/diagnose.zip") as f:
+            diagnose.pack(f, app_state())
+        return
+    if order not in ("save", "load", "report"):
         raise Problem("Unbekannter Auftrag")
     part = partition()
     os.makedirs(MNT, exist_ok=True)
@@ -84,14 +135,14 @@ def work(order):
         print(r.stderr, file=sys.stderr)
         raise Problem("Der USB-Stick lässt sich nicht öffnen")
     try:
-        (save if order == "save" else load)(MNT)
+        {"save": save, "load": load, "report": report}[order](MNT)
     finally:
         subprocess.run(["umount", MNT], check=True)  # schreibt alles fertig
 
 
 def main():
     with os.fdopen(plain(DIR + "/auftrag"), encoding="utf-8") as f:
-        order = f.read(20).strip()
+        order = f.read(60).strip()
     os.remove(DIR + "/auftrag")
     try:
         work(order)
@@ -99,8 +150,8 @@ def main():
     except Problem as e:
         result = str(e)
     except (OSError, subprocess.CalledProcessError) as e:
-        print(repr(e), file=sys.stderr)
-        result = "Der USB-Stick wurde abgezogen oder ist defekt"
+        print(type(e).__name__ if order.startswith("ssh") else repr(e), file=sys.stderr)
+        result = "Das hat nicht geklappt" if order.startswith(("ssh", "diagnose")) else "Der USB-Stick wurde abgezogen oder ist defekt"
     tmp = DIR + "/ergebnis.neu"
     if os.path.lexists(tmp):
         os.remove(tmp)

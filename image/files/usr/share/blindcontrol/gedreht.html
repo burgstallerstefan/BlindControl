@@ -1,16 +1,32 @@
 <!DOCTYPE html><html lang="de"><meta charset="utf-8"><title>Arx</title>
 <style>html,body{margin:0;height:100%;overflow:hidden;background:#0f1720}
 iframe{position:absolute;left:0;top:0;border:0;transform-origin:0 0}
+#glas{position:absolute;inset:0;cursor:none;touch-action:none}
 .g90{width:100vh;height:100vw;transform:translate(0,100vh) rotate(-90deg)}
 .g270{width:100vh;height:100vw;transform:translate(100vw,0) rotate(90deg)}
 .g180{width:100vw;height:100vh;transform:translate(100vw,100vh) rotate(180deg)}</style>
-<iframe id="f"></iframe>
+<iframe id="f"></iframe><div id="glas"></div>
 <script>
-// Zeigt die Oberflaeche gedreht. Die Beruehrung rechnet der Browser selbst um.
+// Zeigt die Oberflaeche gedreht. Beruehrung und Maus nimmt die Glasscheibe darueber an, rechnet sie um und
+// gibt sie an die App weiter (app.js): Der Browser verwechselt beim Schieben im gedrehten Rahmen die Richtung.
 const q=new URLSearchParams(location.search),f=document.getElementById("f");let last=0;
 const load=()=>{last=Date.now();f.src="warten.html?server="+q.get("server")};
 f.className="g"+q.get("grad");load();
 // Lebenszeichen von warten.html und App. Bleibt es aus, neu laden (Fehlerseiten im Rahmen meldet der Browser nicht)
 addEventListener("message",()=>{last=Date.now()});
 setInterval(()=>{if(Date.now()-last>60000)load()},5000);
+const glas=document.getElementById("glas"),W=()=>innerWidth,H=()=>innerHeight;
+const turn={90:(x,y)=>[H()-y,x],180:(x,y)=>[W()-x,H()-y],270:(x,y)=>[y,W()-x]}[q.get("grad")]||((x,y)=>[x,y]);
+let touched=-1e4,down=false;
+const send=(type,e,more)=>{const[x,y]=turn(e.clientX,e.clientY);f.contentWindow.postMessage({glas:type,x,y,...more},"*")};
+const touch=(type,fn)=>glas.addEventListener(type,e=>{e.preventDefault();touched=Date.now();fn(e)},{passive:false});
+touch("touchstart",e=>send(e.touches.length>1?"cancel":"down",e.changedTouches[0]));
+touch("touchmove",e=>send("move",e.touches[0]));
+touch("touchend",e=>send("up",e.changedTouches[0]));
+touch("touchcancel",e=>send("cancel",e.changedTouches[0]));
+const mouse=(type,fn)=>addEventListener(type,e=>{if(Date.now()-touched>700)fn(e)});
+mouse("mousedown",e=>{down=true;send("down",e)});
+mouse("mousemove",e=>{if(down)send("move",e)});
+mouse("mouseup",e=>{if(down)send("up",e);down=false});
+addEventListener("wheel",e=>{const[a,b]=turn(0,0),[c,d]=turn(e.deltaX,e.deltaY);send("wheel",e,{dy:q.get("grad")==="180"?e.deltaY:d-b||c-a})},{passive:true});
 </script></html>

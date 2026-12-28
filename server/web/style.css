@@ -24,19 +24,21 @@ h2{font-size:1.1rem;font-weight:650;margin:26px 0 10px}
 svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;flex:none}
 
 nav{flex:none;width:104px;padding:14px 10px;display:flex;flex-direction:column;gap:6px;background:var(--panel)}
-nav button{background:none;color:var(--muted);display:grid;justify-items:center;gap:4px;padding:11px 2px;font-size:.72rem;font-weight:550;border-radius:14px}
+nav button{position:relative;background:none;color:var(--muted);display:grid;justify-items:center;gap:4px;padding:11px 2px;font-size:.72rem;font-weight:550;border-radius:14px}
+nav button.fault svg{color:var(--bad)}nav button.fault span::after{content:"";position:absolute;top:8px;right:calc(50% - 22px);width:11px;height:11px;border-radius:50%;background:var(--bad)}
 nav button.on{background:var(--raised);color:var(--accent)}
 #page{flex:1;min-width:0;overflow-y:auto;overscroll-behavior:contain}
 main{padding:16px;max-width:1500px;margin:auto}
 #plans,#setup{max-width:880px;margin:auto;padding:6px 4px 30px}
 #offline{background:var(--bad);color:var(--bg);padding:10px 22px;text-align:center;font-weight:600;position:sticky;top:0;z-index:4}
 
-#alarm{position:sticky;top:0;z-index:3;background:var(--bad);color:var(--bg)}
-#alarm-bar{width:100%;border-radius:0;background:none;display:flex;align-items:center;gap:12px;text-align:left;padding:10px 18px;touch-action:none}
+#alarm{position:sticky;top:0;z-index:3;background:var(--bad);color:var(--bg);display:flex;flex-wrap:wrap}
+#alarm-x{background:none;border-radius:0;width:64px;padding:0;display:grid;place-items:center}
+#alarm-bar{flex:1;min-width:0;border-radius:0;background:none;display:flex;align-items:center;gap:12px;text-align:left;padding:10px 18px;touch-action:none}
 #alarm-bar b{flex:1;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #alarm-bar .chev{transition:transform .15s}
 #alarm-bar[aria-expanded=true] .chev{transform:rotate(180deg)}
-#alarm-list{background:var(--panel);color:var(--text);max-height:60vh;overflow:auto;box-shadow:0 12px 24px #0005}
+#alarm-list{flex:0 0 100%;background:var(--panel);color:var(--text);max-height:60vh;overflow:auto;box-shadow:0 12px 24px #0005}
 #alarm-list .item+.item{border-top:1px solid var(--line)}
 #alarm-list .item button{min-height:44px}
 .dot{flex:none;width:12px;height:12px;border-radius:50%;background:#2e9e5b}
@@ -186,3 +188,4 @@ dialog>form>.end{position:sticky;bottom:-22px;background:var(--panel);margin:8px
 @media(prefers-reduced-motion:reduce){#lock .slide,#lock .face{transition:none}.shade,#toast,.switch,.switch::after{transition:none}}
 #brand{display:block;margin:34px auto 10px;width:220px;height:auto}
 .plan .t{flex:1;min-width:0;overflow-wrap:anywhere;hyphens:auto}
+.places{border:1px solid var(--line)}

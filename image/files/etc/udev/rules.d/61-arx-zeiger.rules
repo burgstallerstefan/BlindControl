@@ -1,0 +1,2 @@
+# Der HDMI-Anschluss meldet sich als Fernbedienung mit Zeiger (CEC). Die Anzeige blendet sonst ohne Maus einen Pfeil ein.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="vc4*", ENV{LIBINPUT_IGNORE_DEVICE}="1"

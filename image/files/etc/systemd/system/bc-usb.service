@@ -5,4 +5,4 @@ StartLimitIntervalSec=0
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/python3 /usr/local/lib/blindcontrol/usb.py
-TimeoutStartSec=100
+TimeoutStartSec=170

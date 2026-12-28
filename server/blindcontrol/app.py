@@ -15,7 +15,6 @@ from . import __version__
 from .manager import ACTIONS, Manager
 from .backup import MAX_UPLOAD, read_backup
 from .shelly import ShellyError
-from .sun import PLACES
 from .wifi import WifiError
 
 WEB = Path(__file__).resolve().parent.parent / "web"
@@ -225,6 +224,31 @@ async def do_import(request):
     return ok(**request.app[MGR].import_list(await request.json()))
 
 
+@routes.put("/api/ssh")
+async def ssh(request):
+    """Einschalten geht nur am Touchscreen selbst: Wer davor steht, darf das."""
+    on, m = (await body(request)).get("on"), request.app[MGR]
+    if not isinstance(on, bool):
+        raise ValueError("Ungültige Daten")
+    if on and request.remote not in ("127.0.0.1", "::1"):
+        raise ValueError("Der Fernzugriff lässt sich nur am Touchscreen einschalten")
+    return ok(password=await m.set_ssh(on), host=m.net.get("host", ""), ip=m.net.get("ip", ""))
+
+
+@routes.post("/api/diagnose")
+async def diagnose(request):
+    """Sammelt die Protokolle beider Pis fuer die Fehlersuche und schickt sie als Datei."""
+    m = request.app[MGR]
+    if m.job["running"]:
+        raise ValueError("Bitte warten, bis der laufende Vorgang fertig ist")
+    path = await m.diagnose()
+    try:
+        data = await asyncio.to_thread(lambda: open(path, "rb").read())
+    finally:
+        os.remove(path)
+    return web.Response(body=data, content_type="application/zip", headers={"Cache-Control": "no-store"})
+
+
 @routes.get("/api/backup")
 async def backup(request):
     m = request.app[MGR]
@@ -266,7 +290,7 @@ async def restore(request):
 @routes.post("/api/usb/{action}")
 async def usb(request):
     m = request.app[MGR]
-    jobs = {"save": m.job_usb_save, "restore": m.job_usb_restore}
+    jobs = {"save": m.job_usb_save, "restore": m.job_usb_restore, "report": m.job_usb_report}
     if request.match_info["action"] not in jobs:
         raise ValueError("Unbekannter Befehl")
     m.start_job("usb", jobs[request.match_info["action"]])
@@ -281,7 +305,7 @@ async def schedules(request):
 
 @routes.get("/api/places")
 async def places(request):
-    return web.json_response(sorted(PLACES))
+    return web.json_response(await request.app[MGR].find_places(request.query.get("q", "")))
 
 
 @routes.put("/api/location")
@@ -334,6 +358,13 @@ async def photo_remove(request):
 @routes.put("/api/auto-update")
 async def auto_update(request):
     request.app[MGR].set_auto_update((await body(request))["on"])
+    return ok()
+
+
+@routes.put("/api/muted")
+async def muted(request):
+    d = await body(request)
+    request.app[MGR].set_muted(d["keys"], d["on"])
     return ok()
 
 

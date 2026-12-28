@@ -19,7 +19,7 @@
 <div id="page">
   <div id="offline" hidden>Keine Verbindung zum Main-Pi. Neuer Versuch läuft …</div>
   <div id="alarm" hidden>
-    <button id="alarm-bar" aria-expanded="false" aria-controls="alarm-list"><svg><use href="#i-alarm"/></svg><b id="alarm-text"></b><svg class="chev"><use href="#i-down"/></svg></button>
+    <button id="alarm-bar" aria-expanded="false" aria-controls="alarm-list"><svg><use href="#i-alarm"/></svg><b id="alarm-text"></b><svg class="chev"><use href="#i-down"/></svg></button><button id="alarm-x" aria-label="Störung ausblenden"><svg><use href="#i-x"/></svg></button>
     <div id="alarm-list" hidden></div>
   </div>
   <main>
@@ -58,6 +58,8 @@
       <div id="pass-warn" class="note warn" hidden><span>Der Hotspot verwendet noch das vorgegebene Passwort. Bitte ändern, sobald alle Shellys verbunden sind.</span></div>
       <div id="results" class="list"></div>
 
+      <div id="faults" hidden><h2>Störungen</h2><div class="group"></div></div>
+
       <div class="group-head"><h2>Rollläden</h2><button id="do-add">Hinzufügen</button></div>
       <div id="manage" class="group"></div>
 
@@ -83,6 +85,12 @@
         <button class="item" id="usb-load"><span><b>Vom USB-Stick wiederherstellen</b><small>Ersetzt alle Einstellungen</small></span><svg><use href="#i-next"/></svg></button>
         <a class="item no-kiosk" href="/api/backup" download><span><b>Backup herunterladen</b><small>Auf dieses Handy oder diesen PC</small></span><svg><use href="#i-next"/></svg></a>
         <button class="item no-kiosk" id="do-import"><span><b>Backup hochladen</b><small>Ersetzt alle Einstellungen. Die alte Config.json geht auch</small></span><svg><use href="#i-next"/></svg></button>
+      </div>
+      <h2>Diagnose</h2>
+      <div class="group">
+        <button class="item" id="usb-report"><span><b>Auf USB-Stick speichern</b><small>Protokolle beider Pis für die Fehlersuche, ohne Passwörter</small></span><svg><use href="#i-next"/></svg></button>
+        <button class="item" id="do-ssh" role="switch"><span><b>Fernzugriff (SSH)</b><small id="ssh-text"></small></span><i class="switch"></i></button>
+        <button class="item no-kiosk" id="do-report"><span><b>Diagnose herunterladen</b><small>Auf dieses Handy oder diesen PC</small></span><svg><use href="#i-next"/></svg></button>
       </div>
         <input type="file" id="file" accept=".zip,.json,application/zip,application/json" hidden>
       <img id="brand" src="/static/logo.svg" alt="arx software" width="220" height="16">
@@ -111,6 +119,7 @@
   <symbol id="i-blind" viewBox="0 0 24 24"><rect x="4" y="3.5" width="16" height="17" rx="2"/><path d="M4 8h16M4 12.5h16"/></symbol>
   <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5.2l3.4 2"/></symbol>
   <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h9M18 7h2M4 17h2M11 17h9"/><circle cx="15.5" cy="7" r="2.4"/><circle cx="8.5" cy="17" r="2.4"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
   <symbol id="i-alarm" viewBox="0 0 24 24"><path d="M12 4L2.8 19.5h18.4zM12 10v4.5M12 17v.1"/></symbol>
   <symbol id="i-clear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6L7 7M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/></symbol>
   <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7.5 18.5a4 4 0 0 1-.4-8 5.3 5.3 0 0 1 10.2 1.2 3.4 3.4 0 0 1-.3 6.8z"/></symbol>

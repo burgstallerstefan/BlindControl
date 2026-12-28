@@ -2,6 +2,7 @@
 const $ = (s, r = document) => r.querySelector(s);
 const kiosk = new URLSearchParams(location.search).has("kiosk");
 document.body.classList.toggle("kiosk", kiosk);
+const capture = (t, e) => { try { t.setPointerCapture(e.pointerId); } catch {} }; // weitergereichte Beruehrungen kennt der Browser nicht
 if (kiosk && parent !== window) setInterval(() => parent.postMessage("arx", "*"), 5000); // Lebenszeichen fuer gedreht.html
 const DAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
 let S = null, version = null;
@@ -125,7 +126,7 @@ function drawLock() {
   if (lock.hidden) return;
   const m = S.screen.mode, w = ["both", "weather"].includes(m) && S.weather;
   lock.classList.toggle("black", m === "black"); lock.classList.toggle("night", S.sun.sky === "night");
-  $("#lock-time").textContent = S.clock.text; $("#lock-date").textContent = longDate(); const al = alarms().length; $("#lock-next").textContent = [al && (al === 1 ? "1 Störung" : `${al} Störungen`), $("#next").textContent].filter(Boolean).join(". ");
+  $("#lock-time").textContent = S.clock.text; $("#lock-date").textContent = longDate(); const al = alarms().filter(a => !muted(a)).length; $("#lock-next").textContent = [al && (al === 1 ? "1 Störung" : `${al} Störungen`), $("#next").textContent].filter(Boolean).join(". ");
   const min = +S.clock.text.slice(3); // wandert leicht, damit sich nichts einbrennt
   $(".face", lock).style.transform = `translate(${(min % 5) * 4 - 8}px,${-(min % 4) * 4}px)`;
   if (changed("lockw", [w, S.clock.date])) $("#lock-weather").replaceChildren(...(w ? [
@@ -133,6 +134,75 @@ function drawLock() {
     ...w.days.filter(d => d.date > S.clock.date).slice(0, 3).map(d => el("div", { class: "d" }, new Date(d.date + "T12:00").toLocaleDateString("de-AT", { weekday: "short" }), icon(d.icon), `${d.max}° / ${d.min}°`))] : []));
 }
 lock.addEventListener("click", lockOff); // erst beim Loslassen, damit der Tipp nichts darunter ausloest
+/* Druckempfindliche Displays zittern, verlieren den Finger beim Wischen fuer Augenblicke und springen einzelne Male.
+   Der Browser macht daraus falsche Klicks. Am Touchscreen entscheidet deshalb die App, was Tippen, Ziehen und Schieben ist.
+   Bei gedrehtem Bildschirm liefert gedreht.html die Beruehrungen fertig umgerechnet. */
+if (kiosk) {
+  const LIFT = 90, NEAR = 20, JUMP = 80; // ms ohne Finger, die noch dazugehoeren; px bis zum Schieben; px, die nur ein Ausreisser springt
+  let g = null, glide = 0, lifted = 0, slid = -1e4, lastTouch = -1e4;
+  const fire = (t, type, x, y) => t.dispatchEvent(new (type === "click" ? MouseEvent : PointerEvent)(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: 1, isPrimary: true }));
+  const box = t => { // was sich an dieser Stelle schieben laesst
+    for (; t; t = t.parentElement) {
+      const s = getComputedStyle(t);
+      if (s.touchAction === "none") return null;
+      if (/auto|scroll/.test(s.overflowY) && t.scrollHeight > t.clientHeight + 1) return t;
+    }
+    return null;
+  };
+  const roll = (b, v) => { b.scrollTop -= v; if (Math.abs(v *= .95) > .5) glide = requestAnimationFrame(() => roll(b, v)); };
+  const finish = () => { // der Finger ist wirklich weg
+    clearTimeout(lifted);
+    const o = g; g = null;
+    if (!o) return;
+    if (o.slide) { slid = performance.now(); if (o.end - o.at < 80) roll(o.box, Math.max(-60, Math.min(60, o.v * 16))); return; }
+    fire(o.t, "pointerup", o.x, o.y);
+    if (o.far > NEAR || o.end - o.time > 1200) return;
+    const t = o.t.isConnected ? o.t : document.elementFromPoint(o.x0, o.y0); // inzwischen neu gezeichnet
+    if (!t || t.closest(":disabled")) return;
+    t.closest("input")?.focus();
+    fire(t, "click", o.x0, o.y0);
+  };
+  const move = (x, y, now) => {
+    if (Math.hypot(x - g.x, y - g.y) > JUMP && !g.odd) return g.odd = true; // erst glauben, wenn es dabei bleibt
+    g.odd = false;
+    g.far = Math.max(g.far, Math.hypot(x - g.x0, y - g.y0));
+    if (!g.slide && g.box && Math.abs(y - g.y0) > NEAR) { fire(g.t, "pointercancel", x, y); g.slide = true; g.y = y; }
+    if (g.slide) { g.box.scrollTop -= y - g.y; g.v = .6 * g.v + .4 * (y - g.y) / Math.max(1, now - g.at); }
+    else fire(g.t, "pointermove", x, y);
+    g.x = x; g.y = y; g.at = now;
+  };
+  const finger = (type, x, y) => {
+    const now = performance.now();
+    if (type === "down") {
+      clearTimeout(lifted);
+      if (g && Math.hypot(x - g.x, y - g.y) < 150) { if (g.slide) { g.x = x; g.y = y; g.at = now; } else move(x, y, now); return; } // nur kurz verloren
+      finish();
+      cancelAnimationFrame(glide);
+      const t = document.elementFromPoint(x, y);
+      if (!t) return;
+      const b = box(t);
+      g = { t, x, y, x0: x, y0: y, time: now, at: now, far: 0, v: 0, box: b, slide: !!b && now - slid < 300 }; // gleich nach dem Schieben wird weitergeschoben
+      if (!g.slide) fire(t, "pointerdown", x, y);
+    } else if (!g) return;
+    else if (type === "move") move(x, y, now);
+    else if (type === "up") { g.end = now; clearTimeout(lifted); lifted = setTimeout(finish, LIFT); }
+    else { clearTimeout(lifted); if (!g.slide) fire(g.t, "pointercancel", g.x, g.y); g = null; }
+  };
+  if (parent !== window) addEventListener("message", e => {
+    if (e.source !== parent || !e.data?.glas) return;
+    const { glas, x, y, dy } = e.data;
+    if (glas !== "wheel") return finger(glas, x, y);
+    const b = box(document.elementFromPoint(x, y)); if (b) b.scrollTop += dy;
+  });
+  const own = (type, fn) => addEventListener(type, e => { if (!e.isTrusted) return; e.preventDefault(); lastTouch = Date.now(); fn(e); }, { capture: true, passive: false });
+  own("touchstart", e => finger(e.touches.length > 1 ? "cancel" : "down", e.changedTouches[0].clientX, e.changedTouches[0].clientY));
+  own("touchmove", e => finger("move", e.touches[0].clientX, e.touches[0].clientY));
+  own("touchend", () => finger("up"));
+  own("touchcancel", () => finger("cancel"));
+  const drop = e => { e.stopImmediatePropagation(); e.preventDefault(); }; // was der Browser selbst daraus macht, gilt nicht
+  for (const t of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) addEventListener(t, e => { if (e.isTrusted && e.pointerType === "touch") drop(e); }, true);
+  for (const t of ["mousedown", "mouseup", "click"]) addEventListener(t, e => { if (e.isTrusted && Date.now() - lastTouch < 700) drop(e); }, true);
+}
 if (kiosk) {
   for (const t of ["pointerdown", "keydown"]) addEventListener(t, () => touched = Date.now(), true);
   addEventListener("keydown", () => { if (!lock.hidden) lockOff(); });
@@ -188,23 +258,29 @@ function renderPis() {
 }
 function alarms() {
   const list = [];
-  if (S.repeater === false) list.push(["Repeater", "Nicht verbunden. Ist er eingeschaltet, und steckt das LAN-Kabel? Die Wandtaster gehen weiter."]);
-  for (const b of S.blinds.filter(b => b.online === false || b.error)) list.push([b.name, b.online === false ? `${status(b)}. Hat der Shelly Strom? (${b.ip})` : b.error]);
-  if (S.net.ssid && !S.net.wlan && !S.net.lan) list.push(["Internet", `${S.net.ssid} ist nicht erreichbar. Rollläden und Zeitpläne laufen trotzdem.`]);
+  if (S.repeater === false) list.push(["Repeater", "Nicht verbunden. Ist er eingeschaltet, und steckt das LAN-Kabel? Die Wandtaster gehen weiter.", "repeater"]);
+  for (const b of S.blinds.filter(b => b.online === false || b.error)) list.push([b.name, b.online === false ? `${status(b)}. Hat der Shelly Strom? (${b.ip})` : b.error, (b.online === false ? "offline:" : "fehler:") + b.id]);
+  if (S.net.ssid && !S.net.wlan && !S.net.lan) list.push(["Internet", `${S.net.ssid} ist nicht erreichbar. Rollläden und Zeitpläne laufen trotzdem.`, "internet"]);
   for (const [name, i] of pis()) {
-    if (i.hot) list.push([name, `Zu heiß (${i.temp} °C). Für Luft sorgen, nicht in die Sonne oder ein geschlossenes Gehäuse.`]);
-    if (i.low) list.push([name, "Zu wenig Strom. Netzteil mit 5 V und 2,5 A und ein kurzes Kabel verwenden."]);
+    const at = i === S.system.main ? "main" : "repeater";
+    if (i.hot) list.push([name, `Zu heiß (${i.temp} °C). Für Luft sorgen, nicht in die Sonne oder ein geschlossenes Gehäuse.`, "hot:" + at]);
+    if (i.low) list.push([name, "Zu wenig Strom. Netzteil mit 5 V und 2,5 A und ein kurzes Kabel verwenden.", "low:" + at]);
   }
-  if (!S.clock.ok) list.push(["Uhrzeit", "Nicht bestätigt, Zeitpläne pausieren."]);
+  if (!S.clock.ok) list.push(["Uhrzeit", "Nicht bestätigt, Zeitpläne pausieren.", "uhr"]);
   return list;
 }
+const muted = a => S.muted.includes(a[2]), mute = (keys, on) => api("PUT", "muted", { keys, on });
 function openAlarm(on) { $("#alarm-list").hidden = !on; $("#alarm-bar").setAttribute("aria-expanded", String(on)); }
 function renderAlarm() {
-  const list = alarms(), seenNow = S.blinds.filter(b => b.online).length, n = S.blinds.length;
+  const all = alarms(), list = all.filter(a => !muted(a)), hidden = all.length - list.length, seenNow = S.blinds.filter(b => b.online).length, n = S.blinds.length;
   $("#alarm").hidden = !list.length;
   if (!list.length) openAlarm(false);
   $("#alarm-text").textContent = list.length === 1 ? `${list[0][0]}: ${list[0][1].split(". ")[0].replace(/\.$/, "")}` : `${list.length} Störungen: ${[...new Set(list.map(a => a[0]))].join(", ")}`;
-  if (changed("alarm", list.map(a => a.slice(0, 2)))) $("#alarm-list").replaceChildren(...list.map(([t, d, b]) => el("div", { class: "item" }, el("span", {}, el("b", {}, t), el("small", {}, d)), b)));
+  if (changed("alarm", list)) $("#alarm-list").replaceChildren(...list.map(([t, d, key]) => el("div", { class: "item" }, el("span", {}, el("b", {}, t), el("small", {}, d)), el("button", { onclick: () => mute([key], true) }, "Ausblenden"))));
+  $("nav [data-view=setup]").classList.toggle("fault", hidden > 0);
+  $("#faults").hidden = !all.length;
+  if (changed("faults", [all, S.muted])) $("#faults .group").replaceChildren(...all.map(a => el("div", { class: "item" }, el("span", {}, el("b", {}, a[0]), el("small", {}, a[1])),
+    el("button", { onclick: () => mute([a[2]], !muted(a)) }, muted(a) ? "Wieder anzeigen" : "Ausblenden"))));
   const line = (state, t, d) => el("div", { class: "item" }, el("i", { class: "dot " + state }), el("span", {}, el("b", {}, t), el("small", {}, d)));
   const net = S.net.lan || S.net.wlan;
   if (changed("links", [seenNow, n, S.repeater, net, S.net])) $("#links").replaceChildren(
@@ -215,9 +291,10 @@ function renderAlarm() {
 }
 { // antippen oder herunterziehen
   const bar = $("#alarm-bar"); let y = null, dragged = false;
-  bar.onpointerdown = e => { y = e.clientY; dragged = false; bar.setPointerCapture(e.pointerId); };
-  bar.onpointermove = e => { if (y != null && Math.abs(e.clientY - y) > 18) { dragged = true; openAlarm(e.clientY > y); } };
+  bar.onpointerdown = e => { y = e.clientY; dragged = false; capture(bar, e); };
+  bar.onpointermove = e => { if (y != null && Math.abs(e.clientY - y) > 24) { dragged = true; openAlarm(e.clientY > y); } };
   bar.onpointerup = bar.onpointercancel = () => y = null;
+  $("#alarm-x").onclick = () => mute(alarms().map(a => a[2]), true).then(x => x && toast("Ausgeblendet. Nachlesen unter Einstellungen"));
   bar.onclick = () => { if (!dragged) openAlarm($("#alarm-list").hidden); };
 }
 
@@ -236,9 +313,9 @@ function makeCard(b) {
     const r = c.win.getBoundingClientRect(), p = 100 - (e.clientY - r.top) / r.height * 100;
     return Math.max(0, Math.min(100, Math.round(p / 5) * 5));
   };
-  c.win.onpointerdown = e => { c.drag = true; moved = false; startY = e.clientY; c.win.setPointerCapture(e.pointerId); };
+  c.win.onpointerdown = e => { c.drag = true; moved = false; startY = e.clientY; capture(c.win, e); };
   c.win.onpointermove = e => {
-    if (!c.drag || (!moved && Math.abs(e.clientY - startY) < 6)) return;
+    if (!c.drag || (!moved && Math.abs(e.clientY - startY) < (kiosk ? 16 : 6))) return;
     moved = true; c.root.classList.add("drag"); paint(c, pos(e));
   };
   c.win.onpointerup = e => {
@@ -420,15 +497,17 @@ function addDialog() {
 }
 $("#do-add").onclick = $("#empty-add").onclick = addDialog;
 $("#do-auto").onclick = () => api("PUT", "auto-update", { on: !S.auto_update });
-let places;
 async function placeDialog(then) {
-  places ||= await api("GET", "places");
-  if (!places) return;
+  const first = await api("GET", "places");
+  if (!first) return;
   const save = async d => { if (await api("PUT", "location", d)) { S.location = d; dlg.close(); then?.(); } };
-  const [f, i] = field("Ort in der Nähe", { placeholder: "Ort eintippen" }), box = el("div", { class: "chips" });
-  const draw = () => { const q = i.value.trim().toLowerCase(), hit = places.filter(p => p.toLowerCase().includes(q)); box.replaceChildren(...(hit.length ? hit.map(p => el("button", { type: "button", class: S.location?.name === p ? "on" : "", onclick: () => save({ name: p }) }, p)) : [el("p", { class: "muted" }, "Nicht in der Liste. Der nächste größere Ort genügt, das macht nur ein bis zwei Minuten aus.")])); };
-  i.addEventListener("input", draw); draw();
-  dialog("Standort wählen", [el("p", { class: "muted" }, "Daraus wird berechnet, wann die Sonne auf- und untergeht. Das funktioniert auch ohne Internet."), f, box,
+  const [f, i] = field("Dein Ort", { placeholder: "Ort eintippen" }), box = el("div", { class: "group places" });
+  let asked = 0;
+  const draw = r => box.replaceChildren(...r.places.map(p => el("button", { type: "button", class: "item", onclick: () => save({ name: p.name, lat: p.lat, lon: p.lon }) }, el("span", {}, el("b", {}, p.name), p.info && el("small", {}, p.info)))),
+    ...(r.online === false ? [el("p", { class: "muted" }, "Ohne Internet gibt es nur die größeren Orte. Der nächste genügt, das macht nur ein bis zwei Minuten aus.")] : r.places.length ? [] : [el("p", { class: "muted" }, "Kein Ort gefunden")]));
+  i.addEventListener("input", () => { const n = ++asked; setTimeout(async () => { if (n !== asked || !dlg.open) return; const r = await api("GET", "places?q=" + encodeURIComponent(i.value)); if (r && n === asked) draw(r); }, 350); });
+  draw(first);
+  dialog("Standort wählen", [el("p", { class: "muted" }, "Daraus wird berechnet, wann die Sonne auf- und untergeht."), f, box,
     el("details", {}, el("summary", {}, "Koordinaten eingeben"), ...(() => {
       const [a, lat] = field("Breitengrad", { inputMode: "decimal", placeholder: "47,29" }), [b, lon] = field("Längengrad", { inputMode: "decimal", placeholder: "16,21" });
       return [el("div", { class: "two" }, a, b), el("button", { type: "button", onclick: () => { const x = secs(lat), y = secs(lon); x && y ? save({ lat: x, lon: y }) : toast("Bitte beide Werte eingeben"); } }, "Übernehmen")];
@@ -438,7 +517,7 @@ $("#do-place").onclick = () => placeDialog();
 $("#do-net").onclick = () => {
   const n = S.net, scan = () => { dlg.close(); api("POST", "internet/scan", {}); };
   if (!n.radio) return dialog("Internet", [el("p", {}, n.lan ? "Der Main-Pi ist per Kabel mit dem Internet verbunden." : "Der Main-Pi hat keinen Internetzugang."),
-    el("p", { class: "muted" }, n.lan ? "Mehr ist nicht nötig." : "Das WLAN des Main-Pi ist noch nicht bereit. Bitte kurz warten oder ihn neu starten.")], []);
+    el("p", { class: "muted" }, n.lan ? "Mehr ist nicht nötig." : n.funk && n.funk !== "bereit" ? `Das WLAN des Main-Pi geht nicht: ${n.funk}` : "Das WLAN des Main-Pi ist noch nicht bereit. Bitte kurz warten oder ihn neu starten.")], []);
   dialog("Internet", [el("p", {}, n.wlan ? `Verbunden mit ${n.ssid || "WLAN"}.` : n.ssid ? `${n.ssid} ist gerade nicht erreichbar.` : n.lan ? "Per Kabel verbunden." : "Noch nicht verbunden.")],
     [n.ssid && el("button", { type: "button", class: "danger", onclick: () => { dlg.close(); api("POST", "internet/forget", {}); } }, "Trennen"),
      el("button", { type: "button", class: "primary", onclick: scan }, "WLAN suchen")].filter(Boolean));
@@ -456,6 +535,25 @@ $("#do-rotate").onclick = () => {
 };
 $("#usb-save").onclick = () => confirmBox("Auf USB-Stick sichern", "Steck einen USB-Stick am Main-Pi an (FAT32 oder exFAT, vorhandene Dateien bleiben). Mit dem Installer-Stick steht das Backup bei der nächsten Installation gleich zur Auswahl.", "Sichern", () => { $("#page").scrollTo(0, 0); api("POST", "usb/save", {}); });
 $("#usb-load").onclick = () => confirmBox("Vom USB-Stick wiederherstellen", "Alle Rollläden, Zeitpläne, Fotos und Einstellungen werden durch das Backup auf dem Stick am Main-Pi ersetzt.", "Wiederherstellen", () => { $("#page").scrollTo(0, 0); api("POST", "usb/restore", {}); });
+$("#do-ssh").onclick = () => {
+  if (S.ssh) return api("PUT", "ssh", { on: false }).then(d => d && toast("Fernzugriff ist aus"));
+  if (!kiosk) return toast("Einschalten geht nur am Touchscreen");
+  confirmBox("Fernzugriff einschalten", "Damit kann sich ein Computer im selben Netz für die Fehlersuche anmelden. Beim nächsten Neustart ist er wieder aus.", "Einschalten", async () => {
+    const d = await api("PUT", "ssh", { on: true });
+    if (d) dialog("Fernzugriff ist an", [el("p", {}, "Befehl am Computer:"), el("p", {}, el("b", {}, `ssh pi@${d.host || d.ip}`)), d.ip && el("p", { class: "muted" }, `oder ssh pi@${d.ip}`), el("p", {}, "Passwort:"), el("p", {}, el("b", {}, d.password)),
+      el("p", { class: "muted" }, "Das Passwort wird nur jetzt gezeigt. Beim nächsten Einschalten gibt es ein neues.")].filter(Boolean), []);
+  });
+};
+$("#usb-report").onclick = () => confirmBox("Diagnose auf USB-Stick", "Steck einen USB-Stick am Main-Pi an. Darauf kommen die Protokolle beider Pis für die Fehlersuche, ohne Passwörter.", "Speichern", () => { $("#page").scrollTo(0, 0); api("POST", "usb/report", {}); });
+$("#do-report").onclick = async () => {
+  const b = $("#do-report"); b.disabled = true; toast("Diagnose wird gesammelt, das dauert bis zu einer Minute …");
+  try {
+    const r = await fetch("/api/diagnose", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    if (!r.ok) return toast((await r.json()).error || "Fehler");
+    const a = el("a", { href: URL.createObjectURL(await r.blob()), download: `Arx-Diagnose-${new Date().toISOString().slice(0, 10)}.zip` });
+    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  } catch { toast("Main-Pi nicht erreichbar"); } finally { b.disabled = false; }
+};
 $("#do-import").onclick = () => $("#file").click();
 $("#file").onchange = async e => {
   const f = e.target.files[0]; e.target.value = "";
@@ -550,12 +648,14 @@ function renderSetup() {
   $("#job").hidden = !j.text && !j.error;
   $("#job").classList.toggle("err", !!j.error); $("#job .spin").hidden = !j.running;
   $("#job-text").textContent = j.error || j.text;
-  for (const b of ["#do-add", "#do-net", "#do-pass", "#usb-save", "#usb-load"]) $(b).disabled = j.running;
+  for (const b of ["#do-add", "#do-net", "#do-pass", "#usb-save", "#usb-load", "#usb-report"]) $(b).disabled = j.running;
   $("#pass-warn").hidden = S.password_changed;
   $("#place-text").textContent = S.location ? `${S.location.name}, Sonne heute ${S.sun.rise} bis ${S.sun.set}` : "Für Zeitpläne nach Sonnenauf- und -untergang";
   const n = S.net, u = S.update;
   $("#net-text").textContent = n.lan ? "Verbunden per Kabel" : n.wlan ? `Verbunden mit ${n.ssid || "WLAN"}` : n.ssid ? `${n.ssid} nicht erreichbar` : "Nicht verbunden";
   $("#do-auto").setAttribute("aria-checked", String(S.auto_update));
+  $("#do-ssh").setAttribute("aria-checked", String(S.ssh));
+  $("#ssh-text").textContent = S.ssh ? `An, bis zum nächsten Neustart. Adresse ${S.net.host || S.net.ip}` : kiosk ? "Für die Fehlersuche vom Computer aus" : "Einschalten geht nur am Touchscreen";
   $("#rotate-text").textContent = S.screen.rotate ? `${S.screen.rotate}° gedreht` : "Nicht gedreht";
   if (kiosk && S.screen.rotate != null) window.webkit?.messageHandlers?.drehung?.postMessage(String(S.screen.rotate));
   $("#update-text").textContent = [`Version ${S.version}`, S.auto_update && u.check, u.last].filter(Boolean).join(". ");

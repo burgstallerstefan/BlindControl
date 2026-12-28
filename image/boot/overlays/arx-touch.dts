@@ -65,6 +65,9 @@
 				ti,y-max = /bits/ 16 <3900>;
 				ti,pressure-min = /bits/ 16 <0>;
 				ti,pressure-max = /bits/ 16 <0xFFFF>; /* 255 verwirft leichte Beruehrungen */
+				ti,debounce-max = /bits/ 16 <10>; /* Ausreisser verwerfen */
+				ti,debounce-tol = /bits/ 16 <100>;
+				ti,debounce-rep = /bits/ 16 <1>;
 				ti,x-plate-ohms = /bits/ 16 <150>;
 			};
 		};

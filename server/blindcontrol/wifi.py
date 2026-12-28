@@ -92,8 +92,17 @@ class Wifi:
             default = default_route_devices(f.read())
         radio = next((r for r in rows if r[0] == self.s.internet_iface), None)
         return {"lan": any(r[1] == "ethernet" and r[0] in default for r in rows),
-                "radio": radio is not None,
+                "radio": radio is not None, "funk": "" if radio else self.problem(),
                 "wlan": bool(radio and radio[2] == "connected")}
+
+    @staticmethod
+    def problem():
+        """Was funk.py zum fehlenden WLAN herausgefunden hat."""
+        try:
+            with open("/run/blindcontrol/funk.txt", encoding="utf-8") as f:
+                return f.read(200)
+        except OSError:
+            return ""
 
     async def internet_scan(self):
         out = await self.nmcli("-t", "-f", "SSID,SIGNAL,SECURITY", "device", "wifi", "list",

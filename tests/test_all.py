@@ -6,6 +6,7 @@ import time
 from datetime import datetime
 
 import pytest
+from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 sys.path.append("image/files/usr/local/lib/blindcontrol")
@@ -888,6 +889,34 @@ async def test_restore_from_installer(tmp_path):
             await d.stop()
 
 
+def test_wireless_reason():
+    """Fehlt das WLAN, steht die letzte Fehlermeldung des Kernels dabei."""
+    import funk
+    log = "[    3.1] mmc1: new high speed SDIO card\n[    9.2] brcmfmac: probe failed with error -110\n[   10.0] usb 1-1: ok\n"
+    assert funk.reason(log).endswith("(brcmfmac: probe failed with error -110)")
+    assert funk.reason("") == "Chip meldet sich nicht"
+
+
+async def test_mute_fault(world, monkeypatch):
+    """Eine ausgeblendete Stoerung bleibt still, bis sie einen Tag lang behoben war."""
+    m, client = world[:2]
+    m.store.settings["repeater"], m.repeater_seen = True, time.monotonic() - 100
+    assert "repeater" in m.faults()
+    r = await client.put("/api/muted", json={"keys": ["repeater", "gibtsnicht"], "on": True})
+    assert r.status == 200 and m.snapshot()["muted"] == ["repeater"]
+    assert Store(os.path.dirname(m.store.path)).settings["muted"] == ["repeater"]  # auch nach einem Neustart
+    m.forget_muted()
+    m.repeater_seen, now = time.monotonic() + 10**6, time.monotonic()
+    monkeypatch.setattr(time, "monotonic", lambda: now + 80000)
+    m.forget_muted()
+    assert m.store.settings["muted"] == ["repeater"]
+    monkeypatch.setattr(time, "monotonic", lambda: now + 90000)
+    m.forget_muted()
+    assert m.store.settings["muted"] == []
+    for bad in ({"keys": "repeater", "on": True}, {"keys": [1], "on": True}, {"keys": [], "on": 1}):
+        assert (await client.put("/api/muted", json=bad)).status == 400
+
+
 async def test_repeater_status(world):
     m, c, dev = world
     state = lambda: m.snapshot()["repeater"]
@@ -1142,3 +1171,125 @@ def test_update_after_power_loss(updater):
     u.status.write_text(json.dumps(st))
     u.restart()
     assert "wiederhergestellt" in u.run()["last"] and u.running() == "2.0.1"
+
+
+async def test_places(world):
+    m, c, _ = world
+    asked = []
+
+    async def answer(request):
+        asked.append(request.query["name"])
+        return web.json_response({"results": [{"name": "Kleindorf", "latitude": 48.123456, "longitude": 13.6,
+                                               "admin1": "Oberösterreich", "country": "Österreich"}]} if asked[-1] != "xx" else {})
+    app = web.Application()
+    app.router.add_get("/", answer)
+    srv = TestServer(app)
+    await srv.start_server()
+    m.s.places_url = str(srv.make_url("/"))
+    get = lambda q: c.get("/api/places", params={"q": q})
+    r = await (await get("Kleind")).json()
+    assert r == {"online": True, "places": [{"name": "Kleindorf", "lat": 48.1235, "lon": 13.6, "info": "Oberösterreich, Österreich"}]}
+    p = r["places"][0]
+    assert (await c.put("/api/location", json=p)).status == 200
+    assert m.store.settings["location"] == {"name": "Kleindorf", "lat": 48.1235, "lon": 13.6}
+    assert (await (await get("xx")).json())["places"] == []
+    assert len((await (await get("")).json())["places"]) > 50 and asked == ["Kleind", "xx"]
+    await srv.close()
+    r = await (await get("wels")).json()  # ohne Internet
+    assert r["online"] is False and [x["name"] for x in r["places"]] == ["Wels"]
+
+
+async def test_diagnose(world, tmp_path, monkeypatch):
+    """Vom Knopf bis zur Datei, mit dem Repeater und ohne Passwoerter."""
+    import io
+    import threading
+    import zipfile
+    from http.server import ThreadingHTTPServer
+    m, c, dev = world
+    u, r = load_script("usb"), load_script("repeater")
+    d, stick, root = u.diagnose, tmp_path / "stick", tmp_path / "wurzel"
+    stick.mkdir()
+    (root / "var/lib/blindcontrol").mkdir(parents=True)
+    (root / "run/blindcontrol").mkdir(parents=True)
+    (root / "var/lib/blindcontrol/hotspot.json").write_text('{"passwort": "ganz-geheim-1", "txt": "alt-geheim-2"}')
+    (root / "var/lib/blindcontrol/internet.json").write_text('{"ssid": "Daheim", "passwort": "heim-geheim-3"}')
+    (root / "run/blindcontrol/env").write_text('BC_REPEATER_IP="127.0.0.1"\n')
+    (root / "run/blindcontrol/funk.txt").write_text("bereit")
+    log = "hallo ganz-geheim-1 heim-geheim-3 alt-geheim-2\npsk=anderes-geheim-4 ende"
+    for mod in (d, r.diagnose):
+        monkeypatch.setattr(mod, "ROOT", str(root))
+        monkeypatch.setattr(mod, "run", lambda cmd: log)
+    r.MAIN = "127.0.0.1"
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), r.Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    fetch = d.from_repeater
+    monkeypatch.setattr(d, "from_repeater", lambda ip: fetch(ip, srv.server_port))
+    u.DIR, u.MNT = m.usb_dir, str(stick)
+    monkeypatch.setattr(u, "partition", lambda: "/dev/sda1")
+
+    class Done:
+        returncode, stderr = 0, ""
+    monkeypatch.setattr(u, "subprocess", type("P", (), {"run": staticmethod(lambda *a, **k: Done), "CalledProcessError": OSError}))
+
+    async def helper():
+        while True:
+            if (tmp_path / "usb/auftrag").exists():
+                await asyncio.to_thread(u.main)
+            await asyncio.sleep(0.05)
+    t = asyncio.create_task(helper())
+
+    def check(data):
+        z = zipfile.ZipFile(io.BytesIO(data))
+        texts = {n: z.read(n).decode() for n in z.namelist()}
+        assert {"main/protokoll.txt", "main/app.json", "main/zustand.txt", "repeater/kernel.txt"} <= set(texts), texts.keys()
+        assert "geheim" not in "".join(texts.values()) and "hallo" in texts["repeater/protokoll.txt"]
+        assert "bereit" in texts["main/zustand.txt"] and "location" not in json.loads(texts["main/app.json"])
+    try:
+        a = await c.post("/api/diagnose", json={})
+        assert a.status == 200
+        check(await a.read())
+        j = await job(m, c, "usb/report", {})
+        assert not j["error"] and "abziehen" in j["text"], j
+        files = list(stick.iterdir())
+        assert len(files) == 1 and files[0].name.startswith("Arx-Diagnose-")
+        check(files[0].read_bytes())
+        assert not (tmp_path / "usb/diagnose.zip").exists() and not (tmp_path / "usb/zustand.json").exists()
+        srv.shutdown(); srv.server_close()
+        a = await c.post("/api/diagnose", json={})
+        assert "repeater/nicht-erreichbar.txt" in zipfile.ZipFile(io.BytesIO(await a.read())).namelist()
+    finally:
+        t.cancel()
+
+
+async def test_ssh(world, tmp_path, monkeypatch):
+    m, c, _ = world
+    u, calls = load_script("usb"), []
+    u.DIR, m.ssh_pid = m.usb_dir, str(tmp_path / "sshd.pid")
+
+    def run(cmd, input="", **kw):
+        calls.append((cmd[0], input))
+        if cmd[:2] == ["systemctl", "start"]:
+            (tmp_path / "sshd.pid").write_text("1")
+        if cmd[:2] == ["systemctl", "stop"]:
+            (tmp_path / "sshd.pid").unlink()
+    monkeypatch.setattr(u.subprocess, "run", run)
+
+    async def helper():
+        while True:
+            if (tmp_path / "usb/auftrag").exists():
+                assert os.stat(tmp_path / "usb/auftrag").st_mode & 0o77 == 0
+                u.main()
+            await asyncio.sleep(0.05)
+    t = asyncio.create_task(helper())
+    try:
+        assert m.snapshot()["ssh"] is False
+        a = await (await c.put("/api/ssh", json={"on": True})).json()
+        assert len(a["password"]) == 14 and ("chpasswd", f"pi:{a['password']}\n") in calls and m.snapshot()["ssh"]
+        assert a["password"] not in json.dumps(m.snapshot())
+        b = await (await c.put("/api/ssh", json={"on": False})).json()
+        assert b["password"] == "" and calls[-1][0] == "passwd" and not m.snapshot()["ssh"]
+        assert (await c.put("/api/ssh", json={"on": 1})).status == 400
+        with pytest.raises(u.Problem):
+            u.ssh("boese\nroot:x")
+    finally:
+        t.cancel()

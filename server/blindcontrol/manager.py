@@ -2,6 +2,7 @@
 import asyncio
 import json
 import os
+import secrets
 import re
 import socket
 import time
@@ -13,7 +14,7 @@ import aiohttp
 from . import __version__
 from .shelly import Shelly, ShellyError
 from .backup import read_backup, restore_photos, write_backup
-from .screen import DELAYS, MODES, Photos, load_weather
+from .screen import DELAYS, MODES, Photos, load_weather, search_places
 from .sun import PLACES, sun_times, window_sun
 from .sysinfo import System, clean
 from .store import clean_facing, clean_time, new_blind, parse_import
@@ -39,7 +40,7 @@ def own_address():
 
 def clean_settings(d):
     """Einstellungen aus einem Backup; Unbekanntes und Ungueltiges faellt auf die Vorgabe zurueck."""
-    out = {"location": None, "auto_update": d.get("auto_update") is not False, "repeater": False,
+    out = {"location": None, "auto_update": d.get("auto_update") is not False, "repeater": False, "muted": [],
            "screen": {"mode": "both", "after": 5, "rotate": None}}
     try:
         loc = d["location"]
@@ -94,11 +95,13 @@ class Manager:
         self.net = {"lan": False, "radio": False, "wlan": False, "ssid": ""}
         self.session = None
         self.batch = 0
+        self.fault_seen = {}  # ausgeblendete Stoerungen: wann zuletzt vorhanden, monoton
         self.repeater_seen = None  # letztes Lebenszeichen, monoton
         self.started = time.monotonic()
         self.system = System(__version__, os.path.dirname(store.path))
         self.main_info, self.repeater_info = self.system.read(), None
         self.photos = Photos(os.path.dirname(store.path))
+        self.ssh_pid = "/run/sshd.pid"
         self.usb_dir = os.path.join(os.path.dirname(store.path), "usb")
         self.weather = None
         self.weather_try = 0
@@ -164,6 +167,7 @@ class Manager:
                 "repeater": self.repeater(), "system": {"main": self.main_info, "repeater": self.repeater_info},
                 "screen": self.store.settings["screen"], "photos": self.photos.names(), "weather": self.weather,
                 "today": [self._today(sc, now) for sc in self.store.schedules], "location": self.store.settings["location"],
+                "muted": self.store.settings["muted"], "ssh": os.path.exists(self.ssh_pid),
                 "auto_update": self.store.settings["auto_update"], "update": self.update_info(), "net": self.net,
                 "password_changed": self.password_changed, "blinds": blinds, "schedules": self.store.schedules, "job": self.job,
                 "clock": {"now": time.time(), "text": datetime.now().strftime("%H:%M"),
@@ -499,10 +503,10 @@ class Manager:
         for name in ("ergebnis", "auftrag"):
             if os.path.exists(f"{d}/{name}"):
                 os.remove(f"{d}/{name}")
-        with open(f"{d}/auftrag.neu", "w", encoding="utf-8") as f:
+        with open(os.open(f"{d}/auftrag.neu", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
             f.write(order)
         os.replace(f"{d}/auftrag.neu", f"{d}/auftrag")
-        for _ in range(600):
+        for _ in range(900):
             if os.path.exists(f"{d}/ergebnis"):
                 with open(f"{d}/ergebnis", encoding="utf-8") as f:
                     error = f.read().strip()
@@ -523,6 +527,34 @@ class Manager:
             if os.path.exists(path):
                 os.remove(path)
         self.say("Backup gespeichert. Du kannst den Stick jetzt abziehen")
+
+    async def diagnose(self, order="diagnose"):
+        """Protokolle beider Pis: auf den Stick ("report") oder als Datei zum Herunterladen."""
+        os.makedirs(self.usb_dir, exist_ok=True)
+        path = self.usb_dir + "/zustand.json"
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({k: v for k, v in self.snapshot().items() if k not in ("location", "weather", "sun")}, f, indent=1, default=str)
+        try:
+            await self._usb(order)
+        finally:
+            os.remove(path)
+        return self.usb_dir + "/diagnose.zip"
+
+    async def set_ssh(self, on):
+        """Fernzugriff fuer die Fehlersuche, jedes Mal mit neuem Passwort. Nach einem Neustart ist er wieder aus."""
+        if self.job["running"]:
+            raise ValueError("Bitte warten, bis der laufende Vorgang fertig ist")
+        os.makedirs(self.usb_dir, exist_ok=True)
+        chars = "abcdefghijkmnpqrstuvwxyz23456789"  # ohne leicht Verwechselbares
+        password = "-".join("".join(secrets.choice(chars) for _ in range(4)) for _ in range(3)) if on else ""
+        await self._usb(f"ssh {password}".strip())
+        self.notify()
+        return password
+
+    async def job_usb_report(self):
+        self.say("Sammle die Diagnose von beiden Pis und schreibe sie auf den USB-Stick …")
+        await self.diagnose("report")
+        self.say("Diagnose gespeichert. Du kannst den Stick jetzt abziehen")
 
     async def job_usb_restore(self):
         self.say("Lese das Backup vom USB-Stick …")
@@ -889,9 +921,21 @@ class Manager:
                else "day" if rise < now < down else "night")
         return {"rise": rise.strftime("%H:%M"), "set": down.strftime("%H:%M"), "sky": sky}
 
+    async def find_places(self, q):
+        """Orte zur Suche: weltweit ueber das Internet, sonst aus der eingebauten Liste."""
+        q = q.strip()[:60]
+        own = [{"name": n, "lat": p[0], "lon": p[1], "info": ""} for n, p in sorted(PLACES.items()) if q.lower() in n.lower()]
+        if len(q) < 2:
+            return {"places": own, "online": None}
+        try:
+            return {"places": await search_places(self.session, self.s.places_url, q), "online": True}
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, KeyError, TypeError, AttributeError) as e:
+            print(f"Ortssuche: {e!r}", flush=True)
+            return {"places": own, "online": False}
+
     def set_location(self, d):
         name = str(d.get("name") or "").strip()[:60]
-        if name in PLACES:
+        if name in PLACES and "lat" not in d:
             lat, lon = PLACES[name]
         else:
             lat, lon = float(d["lat"]), float(d["lon"])
@@ -907,6 +951,36 @@ class Manager:
         self.store.settings["auto_update"] = bool(on)
         self.store.save()
         self.notify()
+
+    def faults(self):
+        """Kennungen aller vorhandenen Stoerungen, gleich gebildet wie in app.js (alarms)."""
+        out = {"repeater"} if self.repeater() is False else set()
+        for b in self.store.blinds:
+            r = self.rt[b["id"]]
+            if r.online is False or r.error:
+                out.add(("offline:" if r.online is False else "fehler:") + b["id"])
+        if self.net.get("ssid") and not self.net["wlan"] and not self.net["lan"]:
+            out.add("internet")
+        for name, info in (("main", self.main_info), ("repeater", self.repeater() and self.repeater_info)):
+            out |= {f"{kind}:{name}" for kind in ("hot", "low") if info and info[kind]}
+        return out if self.clock_ok() else out | {"uhr"}
+
+    def set_muted(self, keys, on):
+        """Blendet Stoerungen aus oder wieder ein."""
+        if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys) or not isinstance(on, bool):
+            raise ValueError("Ungültige Störung")
+        keys, old = set(keys), self.store.settings["muted"]
+        new = sorted(set(old) | keys & self.faults() if on else set(old) - keys)
+        if new != old:
+            self.store.settings["muted"] = new
+            self.store.save()
+            self.notify()
+
+    def forget_muted(self):
+        """Behoben heisst: einen Tag lang nicht mehr aufgetreten. Kommt sie spaeter wieder, wird sie neu gemeldet."""
+        now, muted = time.monotonic(), self.store.settings["muted"]
+        self.fault_seen = {k: self.fault_seen.get(k, now) for k in muted} | {k: now for k in self.faults() if k in muted}
+        self.set_muted([k for k, t in self.fault_seen.items() if now - t > 86400], False)
 
     def update_info(self):
         try:
@@ -1024,6 +1098,7 @@ class Manager:
         while True:
             try:
                 self.system.watch()
+                self.forget_muted()
                 if n % 6 == 0 and (info := self.system.read()) != self.main_info:
                     self.main_info = info
                     self.notify()

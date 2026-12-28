@@ -15,7 +15,7 @@ button:active{background:#344553}button:disabled{opacity:.4}
 #card{padding:12px 16px;border-radius:12px;background:#19242f;margin-top:18px;color:#9fb1bf}#card.bad{color:#8cc7f2}
 .err{color:#ff9a8a}
 @media(max-height:560px){html{font-size:17px}main{padding:10px 0}p{margin-bottom:12px}.src{gap:7px;margin-bottom:12px}.src button{padding:8px 18px;min-height:0}button{min-height:54px;padding:12px 20px}} /* 5-Zoll-Display mit 800 x 480 */
-#touch{position:fixed;left:0;right:0;bottom:6px;text-align:center;color:#7d909f;font-size:.8rem}#dot{position:fixed;width:44px;height:44px;margin:-22px 0 0 -22px;border:3px solid #8cc7f2;border-radius:50%;pointer-events:none}
+#touch{position:fixed;left:0;right:0;bottom:6px;text-align:center;white-space:pre-line;color:#7d909f;font-size:.8rem}#dot{position:fixed;width:44px;height:44px;margin:-22px 0 0 -22px;border:3px solid #8cc7f2;border-radius:50%;pointer-events:none}
 </style></head><body><main>
 <section id="wahl"><h1>Was möchtest du installieren?</h1><p>Wird auf die SD-Karte dieses Pi installiert.</p>
  <div class="two"><button data-r="server"><b>Main Application</b><span>Touchscreen, Steuerung und Heimnetz, zum Beispiel im Erdgeschoss</span></button>
@@ -33,7 +33,7 @@ const c=S.card,ok=c&&c.ok;$("card").className=ok&&!c.loose?"":"bad";
 $("card").textContent=!c?"Bitte eine SD-Karte einstecken (mindestens 4 GB).":ok?"SD-Karte gefunden: "+String(c.gb).replace(".",",")+" GB"+(c.loose?". Sie verliert immer wieder den Kontakt. Bitte fest einstecken oder eine andere Karte nehmen.":""):"Diese SD-Karte ("+String(c.gb).replace(".",",")+" GB) geht nicht: "+c.why;
 document.querySelectorAll("[data-r]").forEach(b=>b.disabled=!ok);$("yes").disabled=!ok;
 $("q").textContent=N[role]+" installieren?";$("qt").textContent="Alles auf der SD-Karte"+(c?" ("+String(c.gb).replace(".",",")+" GB)":"")+" wird gelöscht. "+(role==="server"&&$("src").children.length?" Womit soll die Main Application starten?":"");
-$("touch").textContent=(S.touch||"")+(taps?" · Treffer "+taps:"");$("bar").style.width=S.percent+"%";$("txt").textContent=S.text;$("err").textContent=S.error;
+$("touch").textContent=(S.touch||"")+(taps?" · Treffer "+taps:"")+(S.funk?"\nWLAN: "+S.funk:"");$("bar").style.width=S.percent+"%";$("txt").textContent=S.text;$("err").textContent=S.error;
 $("kept").textContent="Dieser Pi ist jetzt: "+N[S.role]+"."+(S.kept&&S.kept.length?" Übernommen: "+S.kept.join(", ")+".":"")}
 const SRC={card:["Bisherige Einstellungen behalten","Zuletzt von einer SD-Karte auf den Stick gesichert"],backup:["Backup vom Stick nehmen","Rollläden, Zeiten, Fotos und Hotspot-Passwort"],empty:["Leer starten","Frisches System ohne Daten"]};let source="empty";
 async function choose(){let list=[];if(role==="server")try{list=(await(await fetch("/api/check",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"})).json()).sources}catch{}

@@ -54,6 +54,17 @@ class Photos:
             os.remove(self.path(name))
 
 
+async def search_places(session, url, text):
+    """Ortssuche von Open-Meteo (frei, ohne Konto)."""
+    params = {"name": text, "count": "12", "language": "de", "format": "json"}
+    async with session.get(url, params=params, timeout=aiohttp.ClientTimeout(total=8)) as r:
+        r.raise_for_status()
+        found = (await r.json()).get("results") or []
+    return [{"name": str(p["name"])[:60], "lat": round(float(p["latitude"]), 4), "lon": round(float(p["longitude"]), 4),
+             "info": ", ".join(str(p[k]) for k in ("admin3", "admin2", "admin1", "country") if p.get(k) and p[k] != p["name"])[:120]}
+            for p in found]
+
+
 async def load_weather(session, url, location):
     """Wetter von Open-Meteo (frei, ohne Konto). Der Standort wird auf etwa 1 km gerundet uebertragen."""
     params = {"latitude": f"{location['lat']:.2f}", "longitude": f"{location['lon']:.2f}", "timezone": "auto",

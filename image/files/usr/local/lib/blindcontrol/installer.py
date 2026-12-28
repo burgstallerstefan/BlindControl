@@ -366,7 +366,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/ping":
             self.reply(200, {"ok": True})
         elif path == "/api/state":
-            self.reply(200, state | {"card": slot.look(), "touch": beruehrung.look()})
+            self.reply(200, state | {"card": slot.look(), "touch": beruehrung.look(), "funk": beruehrung.text("/run/blindcontrol/funk.txt") or "wird gesucht …"})
         else:
             self.reply(404, {})
 

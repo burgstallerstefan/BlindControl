@@ -13,6 +13,8 @@ import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import diagnose  # noqa: E402
+
 MAIN = os.environ.get("BC_SERVER", "192.168.10.2")
 RADIO = "funk0"
 HOTSPOT, SETUP = "blindcontrol-hotspot", "blindcontrol-setup"
@@ -52,6 +54,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def do_GET(self):
+        if self.client_address[0] != MAIN or self.path != "/diagnose":
+            return self.reply(403, {})
+        self.reply(200, diagnose.collect())
 
     def do_POST(self):
         if self.client_address[0] != MAIN or self.path != "/nmcli":
