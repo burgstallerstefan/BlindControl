@@ -34,7 +34,7 @@ const JPG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwY
     await touch.waitForSelector("#empty:visible"); await touch.click("#empty-add"); await touch.click("text=Shelly ist schon im Netz"); await jobDone();
     await until(async () => await touch.locator("#results .row").count() === 5, "5 gefundene Shellys");
   });
-  const measure = async (p, sec) => { for (const end of ["oben", "unten", "oben"]) { await p.click("#dlg >> text=Fahrt starten"); await p.waitForTimeout(sec * 1000); await p.click(`#dlg >> text=Ist ganz ${end}`); } };
+  const measure = async (p, sec) => { for (const end of ["oben", "unten", "oben"]) { await p.click("#dlg >> text=Fahrt starten"); await p.waitForSelector(`#dlg >> text=Ist ganz ${end}`); await p.waitForTimeout(sec * 1000); await p.click(`#dlg >> text=Ist ganz ${end}`); } };
   await story("Shelly anlegen, erkennen, benennen (Bildschirmtastatur), Zeiten messen", async () => {
     await touch.locator("#results .row").filter({ hasText: "127.0.8.2" }).locator("text=Anlegen").click();
     await touch.click("#dlg >> text=Kurz runter"); await touch.waitForSelector("#toast.show >> text=Fährt 1,5 Sekunden"); await touch.waitForTimeout(1700);
