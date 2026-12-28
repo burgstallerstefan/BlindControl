@@ -123,7 +123,7 @@ const JPG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwY
     for (const deg of [90, 180, 270]) {
       const page = await b.newPage({ viewport: { width: W, height: H } });
       await page.goto(`${file}?server=${new URL(U).host}&grad=${deg}`);
-      const f = page.frameLocator("#f"); await f.locator("nav [data-view=setup]").waitFor();
+      const f = page.frameLocator("#f"); await f.locator("#time:not(:text('--:--'))").waitFor(); // erst dann ist die App bereit
       const inner = page.frames().find(x => x.url().includes("kiosk")), size = await inner.evaluate(() => [innerWidth, innerHeight]);
       eq(size, deg === 180 ? [W, H] : [H, W], `Groesse bei ${deg}`);
       const at = await inner.evaluate(() => { const r = document.querySelector("nav [data-view=setup]").getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
