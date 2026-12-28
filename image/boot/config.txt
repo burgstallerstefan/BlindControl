@@ -4,9 +4,15 @@ kernel=vmlinuz
 initramfs initrd.img followkernel
 cmdline=cmdline.txt
 dtparam=audio=off
+dtparam=spi=on
 dtoverlay=vc4-kms-v3d,cma-128
 display_auto_detect=1
 max_framebuffers=2
+# Touch der 5-Zoll-Displays, die auf der Stiftleiste stecken. Ohne so ein Display ohne Wirkung.
+dtoverlay=ads7846,cs=1,penirq=25,penirq_pull=2,speed=50000
+dtparam=swapxy=0,pmax=255,xohms=150
+dtparam=xmin=200,xmax=3900,ymin=200,ymax=3900
+dtoverlay=
 disable_overscan=1
 disable_splash=1
 # Bild auch dann ausgeben, wenn der Bildschirm erst spaeter eingeschaltet wird

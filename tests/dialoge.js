@@ -14,7 +14,7 @@ const call = (m, p, d) => fetch(U + "/api/" + p, { method: m, headers: { "Conten
     plan_zeit: ["plans", "#plan-new"], plan_aufgang: ["plans", "#plan-new", "#dlg .seg >> text=Aufgang", "#dlg >> text=Nicht früher als"], plan_sonne: ["plans", "#plan-new", "#dlg .seg >> text=Sonne am Fenster", "#dlg >> text=Nicht früher als"],
     ort: ["setup", "#do-place"], sperre: ["setup", "#do-screen"], drehen: ["setup", "#do-rotate"], internet: ["setup", "#do-net"], passwort: ["setup", "#do-pass"], usb: ["setup", "#usb-save"], usb_laden: ["setup", "#usb-load"],
   };
-  await Promise.all([[360, 640, 0], [390, 844, 0], [1024, 600, 1], [600, 1024, 1]].map(async ([w, h, kiosk]) => {
+  await Promise.all([[360, 640, 0], [390, 844, 0], [1024, 600, 1], [800, 480, 1], [480, 800, 1], [600, 1024, 1]].map(async ([w, h, kiosk]) => {
     const p = await b.newPage({ viewport: { width: w, height: h } }); p.setDefaultTimeout(5000); p.on("pageerror", e => { bad++; console.log("JS-Fehler", e.message); });
     for (const [n, [view, ...steps]] of Object.entries(D)) try {
       await p.goto(U + (kiosk ? "/?kiosk=1" : "/")); await p.waitForSelector("#time:not(:text('--:--'))"); await p.click(`nav [data-view=${view}]`); for (const s of steps) await p.click(s); await p.waitForTimeout(150);

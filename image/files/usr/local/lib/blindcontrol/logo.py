@@ -11,6 +11,7 @@ import time
 import zlib
 
 import drehen
+import schirm
 
 LOGOS = ("/opt/blindcontrol/aktuell/server/web/logo.png",)
 FB = "/sys/class/graphics/fb0/"
@@ -111,7 +112,7 @@ def main():
         if os.path.exists(FB + "stride") and os.path.exists("/dev/fb0"):
             break
         time.sleep(0.1)
-    width, height = number("virtual_size")
+    width, height = schirm.small() or number("virtual_size")
     for path in LOGOS:
         try:
             with open(path, "rb") as f:

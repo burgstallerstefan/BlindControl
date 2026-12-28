@@ -1,3 +1,4 @@
+import sys
 import asyncio
 import json
 import os
@@ -631,6 +632,32 @@ def load_script(name):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def test_small_display_without_id(tmp_path, monkeypatch):
+    """Displays ohne Kennung bekommen 800 x 480, alle anderen Bildschirme bleiben unberuehrt."""
+    sys.path.insert(0, "image/files/usr/local/lib/blindcontrol")
+    import schirm
+    with open("image/files/usr/lib/firmware/" + schirm.EDID, "rb") as f:
+        e = f.read()
+    d = e[54:72]
+    assert len(e) == 128 and sum(e) % 256 == 0
+    assert (d[2] | d[4] >> 4 << 8, d[5] | d[7] >> 4 << 8) == schirm.SIZE
+    param, port = tmp_path / "param", tmp_path / "card0-HDMI-A-1"
+    port.mkdir()
+    monkeypatch.setattr(schirm, "PARAM", str(param))
+    monkeypatch.setattr(schirm, "PORTS", str(tmp_path / "card*-HDMI-A-*"))
+    for status, edid, want in ((b"connected\n", b"x" * 128, None), (b"disconnected\n", b"", None), (b"connected\n", b"", schirm.SIZE)):
+        param.write_text("\n")
+        (port / "status").write_bytes(status)
+        (port / "edid").write_bytes(edid)
+        assert schirm.small() == want
+        assert param.read_text() == ("HDMI-A-1:" + schirm.EDID if want else "\n")
+    assert (port / "status").read_text() == "detect"
+    assert schirm.small() == schirm.SIZE  # beim zweiten Aufruf schon hinterlegt
+    param.unlink()
+    assert schirm.small() is None
+    assert all(len(line) <= 98 for line in open("image/boot/config.txt"))  # mehr liest der Pi nicht
 
 
 def test_boot_logo_and_rotation(tmp_path, monkeypatch):
