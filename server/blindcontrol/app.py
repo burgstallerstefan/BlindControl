@@ -1,0 +1,301 @@
+"""HTTP-Schnittstelle und Auslieferung der Oberflaeche."""
+import asyncio
+import json
+import re
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from aiohttp import web
+
+from . import __version__
+from .manager import ACTIONS, Manager
+from .shelly import ShellyError
+from .sun import PLACES
+from .wifi import WifiError
+
+WEB = Path(__file__).resolve().parent.parent / "web"
+MGR = web.AppKey("mgr", Manager)
+CLOSING = web.AppKey("closing", asyncio.Event)
+routes = web.RouteTableDef()
+
+
+@web.middleware
+async def guard(request, handler):
+    # Fremde Webseiten duerfen keine Befehle ausloesen
+    if request.method not in ("GET", "HEAD"):
+        origin = request.headers.get("Origin")
+        if origin and urlsplit(origin).netloc != request.host:
+            return web.json_response({"error": "Fremde Herkunft"}, status=403)
+        if request.content_type != "application/json":
+            return web.json_response({"error": "JSON erwartet"}, status=415)
+    try:
+        resp = await handler(request)
+    except KeyError as e:
+        return web.json_response({"error": str(e.args[0])}, status=404)
+    except (ValueError, TypeError, AttributeError) as e:
+        text = "Ungültige Daten" if isinstance(e, (json.JSONDecodeError, TypeError, AttributeError)) else str(e)
+        return web.json_response({"error": text}, status=400)
+    except (ShellyError, WifiError) as e:
+        return web.json_response({"error": str(e)}, status=502)
+    if not resp.prepared:
+        resp.headers.setdefault("Cache-Control", "no-cache")
+        resp.headers["X-Frame-Options"] = "DENY"
+    return resp
+
+
+def ok(**kw):
+    return web.json_response({"ok": True, **kw})
+
+
+async def body(request):
+    d = await request.json()
+    if not isinstance(d, dict):
+        raise ValueError("Ungültige Daten")
+    return d
+
+
+def state(m):
+    return m.snapshot() | {"version": __version__}
+
+
+@routes.get("/")
+async def index(request):
+    return web.FileResponse(WEB / "index.html")
+
+
+@routes.get("/api/ping")
+async def ping(request):
+    # Der Wartebildschirm der Anzeige fragt von einer lokalen Datei aus
+    return web.json_response({"ok": True}, headers={"Access-Control-Allow-Origin": "*"})
+
+
+@routes.get("/api/state")
+async def get_state(request):
+    return web.json_response(state(request.app[MGR]))
+
+
+@routes.get("/api/events")
+async def events(request):
+    m = request.app[MGR]
+    resp = web.StreamResponse(headers={"Content-Type": "text/event-stream", "Cache-Control": "no-cache"})
+    await resp.prepare(request)
+    ev = asyncio.Event()
+    m.listeners.add(ev)
+    try:
+        while not request.app[CLOSING].is_set():
+            ev.clear()
+            await resp.write(f"data: {json.dumps(state(m), ensure_ascii=False)}\n\n".encode())
+            await ev.wait()
+            await asyncio.sleep(0.1)  # Aenderungen buendeln
+    except ConnectionError:
+        pass
+    finally:
+        m.listeners.discard(ev)
+    return resp
+
+
+@routes.post("/api/all/{action}")
+async def move_all(request):
+    m, a = request.app[MGR], request.match_info["action"]
+    if a not in ACTIONS:
+        raise ValueError("Unbekannter Befehl")
+    return ok(failed=await m.for_many([b["id"] for b in m.store.blinds], m.move, a))
+
+
+@routes.post("/api/blinds/{id}/position")
+async def position(request):
+    await request.app[MGR].move_to(request.match_info["id"], (await body(request))["pos"])
+    return ok()
+
+
+@routes.post("/api/blinds/{id}/invert")
+async def invert(request):
+    await request.app[MGR].invert(request.match_info["id"])
+    return ok()
+
+
+@routes.post("/api/blinds/{id}/calibrate")
+async def calibrate(request):
+    m, bid = request.app[MGR], request.match_info["id"]
+    m.get(bid)
+    m.start_job("calibrate", m.job_calibrate, bid)
+    return ok()
+
+
+@routes.post("/api/blinds/{id}/{action}")
+async def move(request):
+    await request.app[MGR].move(request.match_info["id"], request.match_info["action"])
+    return ok()
+
+
+@routes.patch("/api/blinds/{id}")
+async def edit(request):
+    await request.app[MGR].edit(request.match_info["id"], await body(request))
+    return ok()
+
+
+@routes.put("/api/times")
+async def times(request):
+    d = await body(request)
+    await request.app[MGR].set_times(list(d.get("blinds") or []), d.get("up"), d.get("down"))
+    return ok()
+
+
+@routes.delete("/api/blinds/{id}")
+async def remove(request):
+    await request.app[MGR].remove(request.match_info["id"])
+    return ok()
+
+
+@routes.post("/api/setup/scan")
+async def scan(request):
+    m = request.app[MGR]
+    m.start_job("scan", m.job_scan)
+    return ok()
+
+
+@routes.post("/api/setup/legacy")
+async def legacy(request):
+    m = request.app[MGR]
+    m.start_job("legacy", m.job_legacy)
+    return ok()
+
+
+@routes.post("/api/setup/wifi-scan")
+async def wifi_scan(request):
+    m = request.app[MGR]
+    m.start_job("wifi", m.job_wifi_scan)
+    return ok()
+
+
+@routes.post("/api/setup/onboard")
+async def onboard(request):
+    m, d = request.app[MGR], await body(request)
+    ssid = str(d.get("ssid", ""))
+    if not ssid.lower().startswith("shelly") or len(ssid) > 32:
+        raise ValueError("Das ist kein Shelly-WLAN")
+    m.start_job("onboard", m.job_onboard, ssid, str(d.get("password") or ""),
+                str(d.get("name") or ""), d.get("up"), d.get("down"))
+    return ok()
+
+
+@routes.post("/api/setup/password")
+async def password(request):
+    m, new = request.app[MGR], (await body(request)).get("password")
+    if not isinstance(new, str) or not re.fullmatch(r"[!-~]{8,63}", new):
+        raise ValueError("8 bis 63 Zeichen, ohne Leerzeichen und Umlaute")
+    if new == m.s.hotspot_password:
+        raise ValueError("Das ist bereits das aktuelle Passwort")
+    m.start_job("password", m.job_password, new)
+    return ok()
+
+
+@routes.post("/api/setup/test")
+async def test(request):
+    m, d = request.app[MGR], await body(request)
+    await m.shelly(m.s.check_ip(d["ip"])).nudge("open" if d.get("dir") == "open" else "close")
+    return ok()
+
+
+@routes.post("/api/setup/adopt")
+async def adopt(request):
+    m, d = request.app[MGR], await body(request)
+    b = m.add(str(d.get("name") or ""), d["ip"], d.get("up"), d.get("down"))
+    return ok(id=b["id"])
+
+
+@routes.post("/api/setup/prepare")
+async def prepare(request):
+    m, d = request.app[MGR], await body(request)
+    ids = d.get("ids") or [b["id"] for b in m.store.blinds if m.rt[b["id"]].profile == "switch"]
+    for i in ids:
+        m.get(i)
+    if not ids:
+        raise ValueError("Es gibt nichts umzustellen")
+    m.start_job("prepare", m.job_prepare, ids)
+    return ok()
+
+
+@routes.post("/api/import")
+async def do_import(request):
+    return ok(**request.app[MGR].import_list(await request.json()))
+
+
+@routes.get("/api/export")
+async def export(request):
+    text = json.dumps(request.app[MGR].store.dump(), ensure_ascii=False, indent=2)
+    return web.Response(text=text, content_type="application/json", headers={
+        "Content-Disposition": 'attachment; filename="blindcontrol.json"'})
+
+
+@routes.put("/api/schedules")
+async def schedules(request):
+    request.app[MGR].set_schedules((await body(request)).get("schedules"))
+    return ok()
+
+
+@routes.get("/api/places")
+async def places(request):
+    return web.json_response(sorted(PLACES))
+
+
+@routes.put("/api/location")
+async def location(request):
+    request.app[MGR].set_location(await body(request))
+    return ok()
+
+
+@routes.put("/api/auto-update")
+async def auto_update(request):
+    request.app[MGR].set_auto_update((await body(request))["on"])
+    return ok()
+
+
+@routes.post("/api/internet/scan")
+async def internet_scan(request):
+    m = request.app[MGR]
+    m.start_job("internet", m.job_internet_scan)
+    return ok()
+
+
+@routes.post("/api/internet/connect")
+async def internet_connect(request):
+    m, d = request.app[MGR], await body(request)
+    ssid, pw = str(d.get("ssid") or ""), str(d.get("password") or "")
+    if not 1 <= len(ssid.encode()) <= 32 or (pw and not 8 <= len(pw) <= 63):
+        raise ValueError("Das Passwort muss 8 bis 63 Zeichen haben")
+    m.start_job("internet-connect", m.job_internet_connect, ssid, pw)
+    return ok()
+
+
+@routes.post("/api/internet/forget")
+async def internet_forget(request):
+    await request.app[MGR].forget_internet()
+    return ok()
+
+
+@routes.post("/api/clock")
+async def clock(request):
+    request.app[MGR].set_clock((await body(request))["epoch"])
+    return ok()
+
+
+def make_app(manager):
+    app = web.Application(middlewares=[guard], client_max_size=2**20)
+    app[MGR] = manager
+    app[CLOSING] = asyncio.Event()
+
+    async def closing(a):
+        a[CLOSING].set()
+        manager.notify()
+
+    async def lifecycle(a):
+        await manager.start()
+        yield
+        await manager.stop()
+
+    app.cleanup_ctx.append(lifecycle)
+    app.on_shutdown.append(closing)
+    app.add_routes(routes)
+    app.router.add_static("/static", WEB)
+    return app

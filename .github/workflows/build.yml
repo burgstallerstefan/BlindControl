@@ -1,0 +1,43 @@
+name: Test, Release und Image
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install aiohttp pytest pytest-asyncio
+      - run: sudo sysctl -w net.ipv4.ip_unprivileged_port_start=80
+      - run: python -m pytest -q
+  # Jeder gepruefte Stand auf main wird eine Version. Die Pis holen sie innerhalb weniger Minuten selbst.
+  release:
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: echo "version=2.0.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+      - run: image/paket.sh "${{ steps.v.outputs.version }}"
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v${{ steps.v.outputs.version }}" out/version.json out/blindcontrol-app.tar.gz --target "$GITHUB_SHA" --generate-notes
+  image:
+    needs: release
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y mmdebstrap arch-test qemu-user-static ubuntu-keyring dosfstools mtools fdisk xz-utils
+      - run: sudo VERSION="${{ needs.release.outputs.version }}" image/build.sh
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "v${{ needs.release.outputs.version }}" out/blindcontrol-installer.img.xz out/SHA256SUMS

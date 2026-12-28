@@ -1,0 +1,32 @@
+# BlindControl - Einstellungen fuer diesen Raspberry Pi
+# Aenderungen gelten nach dem naechsten Neustart.
+
+# server  = Main Application: Hotspot fuer die Shellys und Steuerung
+# anzeige = Repeater Application: Oberflaeche im Vollbild
+# installer = installiert vom USB-Stick auf die SD-Karte
+rolle=installer
+
+# Nur fuer den Installer ohne Bildschirm: server oder anzeige eintragen. Die SD-Karte
+# wird dann OHNE NACHFRAGE geloescht und bespielt.
+automatisch=
+
+# WLAN, in dem die Shellys haengen. Den Namen nur aendern, wenn auch alle Shellys
+# umgestellt werden, sonst finden sie den Hotspot nicht mehr.
+hotspot_name=ShellyAP
+# Nur noetig, damit bereits eingerichtete Shellys den Hotspot wiederfinden: hier ihr
+# bisheriges Passwort eintragen. Leer = zufaelliges Passwort. Aendern danach in der
+# Oberflaeche unter Einrichten, dann bekommen es auch alle Shellys.
+hotspot_passwort=@PASSWORT@
+hotspot_ip=192.168.8.1
+hotspot_kanal=6
+wlan_land=AT
+
+# LAN-Verbindung zwischen den beiden Pis. Klappt mit direktem Kabel und mit Router.
+server_ip=192.168.10.2
+anzeige_ip=192.168.10.3
+
+# Bildschirm drehen: 0, 90, 180 oder 270
+drehung=0
+
+# Fernzugriff per SSH (Benutzer: pi). Nur aktiv, wenn hier ein Passwort steht.
+ssh_passwort=

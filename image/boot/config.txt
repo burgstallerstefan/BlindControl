@@ -1,0 +1,13 @@
+[all]
+arm_64bit=1
+kernel=vmlinuz
+initramfs initrd.img followkernel
+cmdline=cmdline.txt
+dtparam=audio=off
+dtoverlay=vc4-kms-v3d,cma-128
+display_auto_detect=1
+max_framebuffers=2
+disable_overscan=1
+disable_splash=1
+# Bild auch dann ausgeben, wenn der Bildschirm erst spaeter eingeschaltet wird
+hdmi_force_hotplug=1

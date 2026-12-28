@@ -1,31 +1,81 @@
 # BlindControl
 
-Setup
+Rollladensteuerung für Shelly Plus 2PM mit zwei Raspberry Pis.
 
-1. At sudo nano /etc/xdg/lxsession/LXDE-pi/autostart add:
-	1.1 @sh /home/server/BlindControl/StartServer.sh 
-	
-1.2 Eventuell muss dnsmasq und hostapd installiert werden 
+| | Main Application | Repeater Application |
+|---|---|---|
+| Aufgabe | Hotspot für die Shellys, Steuerung, Zeitpläne | Touchscreen mit derselben Oberfläche im anderen Stockwerk |
+| Adresse im LAN | 192.168.10.2 | 192.168.10.3 |
 
+Beide sind per LAN verbunden, direkt oder über einen Router. Alles startet nach dem Einschalten von selbst.
 
-2. At sudo nano /etc/dhcpcd.conf add
-	2.1 
-	interface eth0
-	static ip_address=192.168.10.2/24
-	static routers=192.168.10.1
-	static domain_name_servers=192.168.10.1
+## Installieren
 
-3. user of raspi should be server (for path)
+Ein USB-Stick genügt für beide Pis.
 
+1. `blindcontrol-installer.img.xz` mit dem [Raspberry Pi Imager](https://www.raspberrypi.com/software/) („Eigenes Image“) auf einen USB-Stick schreiben. **Der Inhalt des Sticks wird gelöscht.** Die Frage nach Anpassungen mit „Nein“ beantworten.
+2. Den Pi **ohne SD-Karte** vom Stick starten. Steckt eine alte Karte mit System, startet der Pi sonst von ihr.
+3. Wenn der Installer es verlangt, die SD-Karte einstecken, **Main Application** (Hotspot und Steuerung) oder **Repeater Application** (Touchscreen im anderen Stockwerk) wählen und bestätigen. **Die SD-Karte wird gelöscht.** Vorher sichert der Installer ein altes `Config.json` und vorhandene Einstellungen auf den Stick und übernimmt sie bei der Main Application.
+4. Stick abziehen. Der Pi startet von selbst neu, diesmal von der SD-Karte.
+5. Dasselbe am zweiten Pi.
 
-4. clone git
+Auf dem Laufwerk `BCSTICK` liegt `blindcontrol.txt` mit Hotspot, IP-Adressen, Bildschirmdrehung und SSH. Änderungen dort gelten für jede Installation. Nach der Installation liegt dieselbe Datei auf der SD-Karte (`BCBOOT`). Ohne Bildschirm: `automatisch=server` eintragen, oder von einem PC im selben Netz `http://192.168.10.4` öffnen.
 
-5. install npm
+### Pi 3B startet nicht vom Stick?
 
-6. npm install all required modules in app.js and index.js as module.js
-	install in blindcontrol folder (!):
-		- node-wifi
-		- node-fetch
-		
-7. install hostapd
-sudo apt-get install hostapd
+Der **3B+** kann das ab Werk. Der **3B ohne Plus** braucht eine Starthilfe: Eine SD-Karte mit FAT32 formatieren und nur die Datei `bootcode.bin` vom Laufwerk `BCSTICK` darauf kopieren, dazu eine leere Datei namens `timeout`. Diese Karte und den Stick einstecken und einschalten. Der Installer überschreibt die Karte danach mit dem fertigen System. (Eine alte Karte mit wichtigem `Config.json` dafür nicht formatieren, sondern die Datei vorher kopieren.)
+
+## Einrichten
+
+Am Touchscreen oder im Browser unter `http://192.168.10.2` (oft auch `http://blindcontrol.local`) auf **Einstellungen**.
+
+**Rollläden → Hinzufügen**
+
+- *Vom alten System übernehmen* prüft die IPs aus den alten Versionen (`config/altbestand.json`). Alte Geräte melden sich von selbst am Hotspot `ShellyAP` an, wenn ihr bisheriges Passwort eingestellt ist (siehe Sicherheit).
+- *Shelly ist schon im Netz* sucht alle verbundenen Geräte. Kurz fahren lassen, benennen, fertig.
+- *Neuer Shelly* richtet Geräte im Auslieferungszustand ein. Der Hotspot ist dabei kurz aus.
+
+**Alle umstellen** erscheint bei Shellys im Schalter-Modus. Erst im Rollladen-Modus verriegelt das Gerät beide Richtungen selbst und stoppt auch ohne Main-Pi.
+
+**Fahrzeiten:** Jeder Rollladen hat eigene Zeiten für hoch und runter. Daraus wird die Position berechnet, Sensoren sind nicht nötig. *Zeiten übernehmen* kopiert sie auf andere Fenster. Die Zeiten aus dem alten System (5 bis 12 Sekunden) bitte einmal nachstoppen.
+
+**Zeitpläne** laufen nach Uhrzeit oder nach Sonnenauf- und -untergang, auf Wunsch versetzt („30 Min. nach Sonnenuntergang“) und begrenzt („nicht früher als 07:00“). Dafür einmal den **Standort** wählen, gerechnet wird ohne Internet. Ohne Internet muss die Uhr nach einem Stromausfall unter „Zeitpläne“ gestellt werden.
+
+## Internet und Updates
+
+Das eingebaute WLAN des Main-Pi ist mit dem Hotspot belegt. Ins Internet kommt er per LAN-Kabel vom Router oder mit einem USB-WLAN-Stick, der unter *Einstellungen → Internet* verbunden wird.
+
+Jeder Push auf `main` läuft durch die Tests und wird danach von GitHub Actions als neue Version veröffentlicht. Der Main-Pi sieht alle fünf Minuten nach und spielt sie sofort ein, außer es fährt gerade ein Rollladen. Dabei gibt es zwei Plätze (A/B): Die neue Version kommt in den freien Platz. Startet sie nicht sauber, läuft automatisch die vorige weiter. Der Repeater zeigt immer die Oberfläche des Main-Pi und ist damit ebenfalls aktuell. Abschalten: *Einstellungen → Automatische Updates*.
+
+Aktualisiert wird die Anwendung, nicht das Linux darunter. Dafür den Installer neu ausführen; die Einstellungen bleiben erhalten.
+
+Das Repo muss öffentlich lesbar bleiben, sonst finden die Pis die Updates nicht. Wer auf `main` schreiben darf, bestimmt, was auf den Pis läuft.
+
+## Am PC testen
+
+```
+docker compose up --build
+```
+
+Dann `http://localhost:8080` öffnen. Fünf vorhandene und zwei neue Shellys sind simuliert. Hotspot, Installer und Updates lassen sich so nicht testen.
+
+## Sicherheit
+
+Es gibt keine Anmeldung: Wer im LAN oder im Hotspot ist, kann die Rollläden bedienen.
+
+Das Hotspot-Passwort steht nicht in diesem Repo, sondern nur auf dem Main-Pi. Ohne Vorgabe wird beim ersten Start ein zufälliges erzeugt. Sollen bereits eingerichtete Shellys den Hotspot wiederfinden, muss ihr bisheriges Passwort einmal in `blindcontrol.txt` unter `hotspot_passwort` stehen (oder beim Bauen in der Umgebungsvariable `HOTSPOT_PASSWORT`).
+
+**Ändern:** *Einstellungen → Hotspot-Passwort*. Das neue Passwort geht zuerst an alle Shellys, danach startet der Hotspot damit neu. Kommt ein Shelly nicht wieder, gilt das alte weiter. Alle Shellys müssen dabei eingeschaltet sein. Das Passwort aus der ersten Version steht noch in der Git-Historie und sollte deshalb nicht weiter verwendet werden.
+
+## Entwicklung
+
+```
+pip install aiohttp pytest pytest-asyncio
+python -m pytest            # Port 80 auf 127.0.8.x wird gebraucht
+sudo image/build.sh         # baut den Installer nach out/
+image/paket.sh 2.0.99       # baut nur das Update-Paket
+```
+
+`server/` Steuerung und Oberfläche, `image/` Images, `config/` alte Adressen. Die erste Version liegt in der Git-Historie (`df86626`).
+
+Home Assistant kann dieselben Shellys zusätzlich über seine eingebaute Shelly-Integration steuern.

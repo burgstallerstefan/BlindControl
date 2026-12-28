@@ -1,0 +1,397 @@
+"use strict";
+const $ = (s, r = document) => r.querySelector(s);
+const kiosk = new URLSearchParams(location.search).has("kiosk");
+document.body.classList.toggle("kiosk", kiosk);
+const DAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+let S = null, version = null;
+
+/* Baut Elemente ohne innerHTML, damit Geraetenamen nie als HTML gelten */
+function el(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k in e) e[k] = v; else e.setAttribute(k, v);
+  }
+  e.append(...kids.filter(k => k != null && k !== false));
+  return e;
+}
+function icon(id) {
+  const ns = "http://www.w3.org/2000/svg", s = document.createElementNS(ns, "svg"), u = document.createElementNS(ns, "use");
+  u.setAttribute("href", "#i-" + id); s.append(u); return s;
+}
+let toastT;
+function toast(t) {
+  $("#toast").textContent = t; $("#toast").classList.add("show");
+  clearTimeout(toastT); toastT = setTimeout(() => $("#toast").classList.remove("show"), 4500);
+}
+async function api(method, path, data) {
+  let r, d;
+  try {
+    r = await fetch("/api/" + path, { method, headers: { "Content-Type": "application/json" }, body: data === undefined ? undefined : JSON.stringify(data) });
+    d = await r.json();
+  } catch { toast("Main-Pi nicht erreichbar"); return null; }
+  if (!r.ok) { toast(d.error || "Fehler"); return null; }
+  if (d.failed && d.failed.length) toast("Nicht erreicht: " + d.failed.join(", "));
+  return d;
+}
+
+/* ---------- Dialog und Bildschirmtastatur ---------- */
+const dlg = $("#dlg"), form = $("#dlg form");
+function dialog(title, content, buttons) {
+  form.replaceChildren(el("h2", { tabIndex: -1, autofocus: true }, title), ...content,
+    el("div", { class: "end" }, el("button", { type: "button", onclick: () => dlg.close() }, "Abbrechen"), ...buttons));
+  if (!dlg.open) dlg.showModal();
+}
+form.addEventListener("submit", e => { e.preventDefault(); $(".primary", form)?.click(); });
+dlg.addEventListener("close", () => { $("#kbd").hidden = true; form.classList.remove("kbd-open"); document.body.append($("#kbd")); form.replaceChildren(); });
+function confirmBox(title, text, yes, fn) {
+  dialog(title, [el("p", {}, text)], [el("button", { type: "button", class: "primary", onclick: () => { dlg.close(); fn(); } }, yes)]);
+}
+function field(label, props) {
+  const i = el("input", { autocomplete: "off", spellcheck: false, ...props });
+  return [el("label", { class: "f" }, el("span", {}, label), i), i];
+}
+let target = null, shift = false, signs = false;
+function drawKeyboard() {
+  const rows = target.inputMode === "decimal" ? ["123", "456", "789", ",0⌫"]
+    : signs ? ["1234567890", "!\"§$%&/()=?", "+*#'-_.:,;", "@€<>|\\[]{}⌫", "~^`´° ⇄"]
+    : ["1234567890", "qwertzuiopü", "asdfghjklöä", "⇧yxcvbnmß⌫", "-_. ⇄"];
+  const label = k => k === " " ? "Leer" : k === "⇄" ? (signs ? "ABC" : "#+=") : shift && !signs && k !== "ß" ? k.toUpperCase() : k;
+  const press = k => {
+    if (k === "⇧") { shift = !shift; return drawKeyboard(); }
+    if (k === "⇄") { signs = !signs; return drawKeyboard(); }
+    if (k === "⌫") target.value = target.value.slice(0, -1);
+    else target.value += k === " " ? " " : label(k);
+    target.dispatchEvent(new Event("input"));
+    if (shift && k !== "⌫") { shift = false; drawKeyboard(); }
+  };
+  $("#kbd").replaceChildren(...rows.map(r => el("div", {}, ...[...r].map(k => el("button", {
+    type: "button", tabIndex: -1, class: k === " " ? "space" : "", onpointerdown: e => { e.preventDefault(); press(k); }
+  }, label(k))))));
+}
+if (kiosk) document.addEventListener("focusin", e => {
+  if (e.target.tagName !== "INPUT" || e.target.type === "file") return;
+  target = e.target; signs = false; form.classList.add("kbd-open"); shift = !target.value && target.type === "text" && target.inputMode !== "decimal";
+  form.append($("#kbd")); $("#kbd").hidden = false; drawKeyboard();
+  target.scrollIntoView({ block: "start" });
+});
+const secs = i => parseFloat(String(i.value).replace(",", ".")) || undefined;
+
+/* ---------- Navigation ---------- */
+function show(v) {
+  for (const s of ["home", "plans", "setup"]) $("#" + s).hidden = s !== v;
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.view === v));
+  $("#page").scrollTo(0, 0);
+}
+document.querySelectorAll("[data-view]").forEach(b => b.onclick = () => show(b.dataset.view));
+if (kiosk) { // nach fuenf Minuten ohne Beruehrung zurueck zur Uebersicht
+  let t; const idle = () => { clearTimeout(t); t = setTimeout(() => { if (!S?.job.running) { dlg.close(); show("home"); } }, 3e5); };
+  addEventListener("pointerdown", idle); idle();
+}
+document.querySelectorAll("[data-all]").forEach(b => b.onclick = () => api("POST", "all/" + b.dataset.all, {}));
+
+/* ---------- Karten ---------- */
+const cards = new Map();
+function makeCard(b) {
+  const c = { id: b.id, drag: false };
+  c.name = el("h3"); c.st = el("div", { class: "st" }); c.shade = el("div", { class: "shade" }); c.out = el("output");
+  c.win = el("div", { class: "win" }, c.shade, c.out);
+  const btn = (a, i, l) => el("button", { class: "b-" + a, "aria-label": l, onclick: () => api("POST", `blinds/${b.id}/${a}`, {}) }, icon(i));
+  c.root = el("article", { class: "card" }, el("div", {}, c.name, c.st), c.win,
+    el("div", { class: "btns" }, btn("open", "up", "Hoch"), btn("stop", "stop", "Stopp"), btn("close", "down", "Runter")));
+  let moved = false, startY = 0;
+  const pos = e => {
+    const r = c.win.getBoundingClientRect(), p = 100 - (e.clientY - r.top) / r.height * 100;
+    return Math.max(0, Math.min(100, Math.round(p / 5) * 5));
+  };
+  c.win.onpointerdown = e => { c.drag = true; moved = false; startY = e.clientY; c.win.setPointerCapture(e.pointerId); };
+  c.win.onpointermove = e => {
+    if (!c.drag || (!moved && Math.abs(e.clientY - startY) < 6)) return;
+    moved = true; c.root.classList.add("drag"); paint(c, pos(e));
+  };
+  c.win.onpointerup = e => {
+    if (!c.drag) return;
+    c.drag = false; c.root.classList.remove("drag");
+    if (moved) api("POST", `blinds/${b.id}/position`, { pos: pos(e) }).then(() => render());
+  };
+  c.win.onpointercancel = () => { c.drag = false; c.root.classList.remove("drag"); render(); };
+  return c;
+}
+function paint(c, pos) {
+  c.shade.style.transform = `translateY(${-(pos ?? 50)}%)`;
+  c.out.textContent = pos == null ? "?" : pos + " %";
+}
+function status(b) {
+  if (b.online === false) return b.error && b.error !== "Shelly nicht erreichbar" ? b.error : "Nicht erreichbar";
+  if (b.online == null) return "Verbinde …";
+  if (b.error) return b.error;
+  if (b.profile !== "cover") return "Umstellen nötig";
+  if (b.state === "opening") return "Fährt hoch";
+  if (b.state === "closing") return "Fährt runter";
+  if (b.state === "calibrating") return "Misst sich ein";
+  return b.pos == null ? "Position unbekannt" : b.pos >= 99 ? "Offen" : b.pos <= 1 ? "Geschlossen" : "Teilweise offen";
+}
+function render() {
+  if (!S) return;
+  $("#time").textContent = S.clock.text;
+  $("#date").textContent = new Date(S.clock.date + "T12:00").toLocaleDateString("de-AT", { weekday: "short", day: "numeric", month: "long" });
+  document.documentElement.dataset.sky = S.sun.sky;
+  $("meta[name=theme-color]").content = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
+  const nx = S.next, when = nx && (nx.in_days === 0 ? "" : nx.in_days === 1 ? "Morgen " : new Date(nx.day + "T12:00").toLocaleDateString("de-AT", { weekday: "long" }) + " ");
+  $("#next").textContent = !S.clock.ok ? "Uhrzeit nicht bestätigt, Zeitpläne pausieren" : nx ? `${when}${nx.time}: ${nx.who === "alle" ? "Alle" : nx.who} ${nx.pos === 100 ? "öffnen" : nx.pos === 0 ? "schließen" : `auf ${nx.pos} %`}` : "";
+  const ids = new Set(S.blinds.map(b => b.id));
+  for (const [id, c] of cards) if (!ids.has(id)) { c.root.remove(); cards.delete(id); }
+  for (const b of S.blinds) {
+    let c = cards.get(b.id);
+    if (!c) { c = makeCard(b); cards.set(b.id, c); $("#cards").append(c.root); }
+    c.name.textContent = b.name; c.st.textContent = status(b);
+    c.root.classList.toggle("moving", ["opening", "closing", "calibrating"].includes(b.state));
+    c.root.classList.toggle("bad", b.online === false || !!b.error);
+    c.root.classList.toggle("unknown", b.pos == null);
+    if (!c.drag) paint(c, b.pos);
+  }
+  const n = S.blinds.length, off = S.blinds.filter(b => b.online === false).length, mv = S.blinds.filter(b => ["opening", "closing"].includes(b.state)).length;
+  $("#summary").textContent = [`${n} ${n === 1 ? "Rollladen" : "Rollläden"}`, mv && `${mv} in Bewegung`, off && `${off} nicht erreichbar`].filter(Boolean).join(", ");
+  $("#empty").hidden = n > 0; $("#all").hidden = n === 0;
+  renderPlans(); renderSetup();
+}
+/* Listen nur bei echter Aenderung neu bauen, sonst gehen Beruehrungen verloren */
+const seen = {};
+function changed(key, data) { const j = JSON.stringify(data); if (seen[key] === j) return false; seen[key] = j; return true; }
+
+/* ---------- Zeitplaene ---------- */
+const posText = p => p === 100 ? "Öffnen" : p === 0 ? "Schließen" : `Auf ${p} %`;
+const dayText = d => d.length === 7 ? "Täglich" : d.join() === "0,1,2,3,4" ? "Montag bis Freitag" : d.join() === "5,6" ? "Wochenende" : d.map(i => DAYS[i]).join(", ");
+const savePlans = p => api("PUT", "schedules", { schedules: p });
+const kind = p => p.when || "time";
+const SUN = { sunrise: "Sonnenaufgang", sunset: "Sonnenuntergang" };
+const sunText = (w, o) => o ? `${Math.abs(o)} Min. ${o < 0 ? "vor" : "nach"} ${SUN[w]}` : `bei ${SUN[w]}`;
+const limitText = (w, l) => (w === "sunrise" ? "frühestens " : "spätestens ") + l;
+const pct = t => (+t.slice(0, 2) * 60 + +t.slice(3)) / 14.4;
+function renderPlans() {
+  $("#clock-warn").hidden = S.clock.ok;
+  const names = Object.fromEntries(S.blinds.map(b => [b.id, b.name]));
+  if (changed("day", [S.sun, S.today, S.schedules, S.clock.text, S.location])) {
+    $("#day").hidden = !S.location || !S.sun.rise;
+    if (S.sun.rise) {
+      const a = pct(S.sun.rise), z = pct(S.sun.set), wd = (new Date(S.clock.date + "T12:00").getDay() + 6) % 7;
+      const band = el("div", { class: "band" }, ...S.schedules.map((p, i) => p.on && p.days.includes(wd) && S.today[i] && el("i", { style: `left:${pct(S.today[i])}%` })), el("i", { class: "now", style: `left:${pct(S.clock.text)}%` }));
+      band.style.background = `linear-gradient(90deg,#1b2d47 ${a - 3}%,#f3b98a ${a}%,#9fd0ee ${a + 4}%,#9fd0ee ${z - 4}%,#e58f62 ${z}%,#1b2d47 ${z + 3}%)`;
+      $("#day").replaceChildren(band, el("div", { class: "hours" }, el("span", {}, "0 Uhr"), el("span", {}, `Sonne ${S.sun.rise} bis ${S.sun.set}`), el("span", {}, "24 Uhr")));
+    }
+  }
+  if (!changed("plans", [S.schedules, S.today, names])) return;
+  $("#plan-list").replaceChildren(...(S.schedules.length ? S.schedules.map((p, i) => {
+    const w = kind(p), who = p.all ? "alle" : p.blinds.map(b => names[b]).join(", ");
+    return el("div", { class: "row plan" + (p.on ? "" : " off") },
+      el("button", { class: "edit", onclick: () => planDialog(i) }, icon(w === "sunrise" ? "rise" : w === "sunset" ? "set" : "clock"),
+        el("span", { class: "at" }, w === "time" ? p.time : S.today[i] || "–"),
+        el("span", { class: "t" }, el("b", {}, `${posText(p.pos)}, ${who}`), el("span", {}, [dayText(p.days), w !== "time" && sunText(w, p.offset), p.limit && limitText(w, p.limit)].filter(Boolean).join(", ")))),
+      toggle(p.on, "Aktiv", () => savePlans(S.schedules.map((q, j) => j === i ? { ...q, on: !q.on } : q))));
+  }) : [el("p", { class: "muted" }, "Noch keine Zeitpläne. Lass die Rollläden zum Beispiel bei Sonnenuntergang schließen.")]));
+}
+function toggle(on, label, fn) {
+  return el("button", { type: "button", class: "sw", role: "switch", "aria-checked": String(!!on), "aria-label": label, onclick: fn }, el("i", { class: "switch" }));
+}
+function chips(items, sel, single) {
+  const box = el("div", { class: "chips" });
+  for (const [v, t] of items) box.append(el("button", { type: "button", class: sel.has(v) ? "on" : "", onclick: e => {
+    if (single) { sel.clear(); sel.add(v); box.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === e.currentTarget)); }
+    else {
+      sel.has(v) ? sel.delete(v) : sel.add(v);
+      if (v === "*") { sel.clear(); sel.add("*"); } else sel.delete("*"); // „Alle“ schließt einzelne aus
+      [...box.children].forEach((x, k) => x.classList.toggle("on", sel.has(items[k][0])));
+    }
+  } }, t));
+  return box;
+}
+const two = n => String(n).padStart(2, "0");
+function clockStep(text, onset) {
+  let [h, m] = text.split(":").map(Number);
+  const t = el("span", {}, text), add = (dh, dm) => () => { h = (h + dh + 24) % 24; m = (m + dm + 60) % 60; t.textContent = two(h) + ":" + two(m); onset(t.textContent); };
+  const b = (l, a, f) => el("button", { type: "button", "aria-label": a, onclick: f }, l);
+  return el("div", { class: "step" }, b("−", "Stunde zurück", add(-1, 0)), b("+", "Stunde vor", add(1, 0)), t, b("−", "Minuten zurück", add(0, -5)), b("+", "Minuten vor", add(0, 5)));
+}
+function planDialog(i, draft) {
+  const p = draft || (i == null ? { when: "time", time: "07:00", offset: 0, limit: null, days: [0, 1, 2, 3, 4, 5, 6], all: true, blinds: [], pos: 100, on: true }
+    : { ...S.schedules[i], when: kind(S.schedules[i]), offset: S.schedules[i].offset || 0, time: S.schedules[i].time || "07:00" });
+  const days = new Set(p.days), pos = new Set([p.pos]), who = new Set(p.all ? ["*"] : p.blinds);
+  const collect = () => Object.assign(p, { days: [...days], all: who.has("*"), blinds: [...who].filter(x => x !== "*"), pos: [...pos][0] });
+  const box = el("div");
+  const draw = () => {
+    if (p.when === "time") return box.replaceChildren(clockStep(p.time, t => p.time = t));
+    const words = el("span", { class: "words" }), base = S.sun[p.when === "sunrise" ? "rise" : "set"];
+    const txt = () => {
+      let min = +base.slice(0, 2) * 60 + +base.slice(3) + p.offset;
+      if (p.limit) { const l = +p.limit.slice(0, 2) * 60 + +p.limit.slice(3); min = p.when === "sunrise" ? Math.max(min, l) : Math.min(min, l); }
+      words.replaceChildren(sunText(p.when, p.offset).replace(/^b/, "B"), el("small", {}, `Heute um ${two(Math.floor(min / 60))}:${two(min % 60)}`));
+    };
+    const b = (l, a, d) => el("button", { type: "button", "aria-label": a, onclick: () => { p.offset = Math.max(-180, Math.min(180, p.offset + d)); txt(); } }, l);
+    const name = p.when === "sunrise" ? "Nicht früher als" : "Nicht später als";
+    txt();
+    box.replaceChildren(el("div", { class: "step" }, b("−", "Früher", -5), words, b("+", "Später", 5)),
+      el("div", { class: "group" }, el("button", { type: "button", class: "item", role: "switch", "aria-checked": String(!!p.limit), onclick: () => { p.limit = p.limit ? null : p.when === "sunrise" ? "07:00" : "20:00"; draw(); } },
+        el("span", {}, el("b", {}, name), el("small", {}, p.when === "sunrise" ? "Damit im Sommer niemand zu früh wach wird" : "Damit es im Sommer nicht zu spät wird")), el("i", { class: "switch" }))),
+      ...(p.limit ? [clockStep(p.limit, t => { p.limit = t; txt(); })] : []));
+  };
+  const seg = el("div", { class: "seg" }, ...[["time", "Uhrzeit"], ["sunrise", "Aufgang"], ["sunset", "Untergang"]].map(([v, t]) => el("button", { type: "button", class: p.when === v ? "on" : "", onclick: e => {
+    if (v !== "time" && !S.location) { collect(); p.when = v; p.limit = null; return placeDialog(() => planDialog(i, p)); }
+    if (p.when !== v) p.limit = null;
+    p.when = v; [...seg.children].forEach(x => x.classList.toggle("on", x === e.currentTarget)); draw();
+  } }, t)));
+  const opts = [...new Set([100, 75, 50, 25, 0, p.pos])].sort((a, c) => c - a).map(v => [v, posText(v)]);
+  const save = del => async () => {
+    const list = S.schedules.filter((_, j) => j !== i);
+    if (!del) { collect(); list.push(p); }
+    if (await savePlans(list)) dlg.close();
+  };
+  draw();
+  dialog(i == null ? "Neuer Zeitplan" : "Zeitplan bearbeiten", [seg, box, el("h3", {}, "Was passiert"), chips(opts, pos, true), el("h3", {}, "Welche Rollläden"),
+    chips([["*", "Alle"], ...S.blinds.map(x => [x.id, x.name])], who), el("h3", {}, "An welchen Tagen"), chips(DAYS.map((d, j) => [j, d]), days)],
+    [i != null && el("button", { type: "button", class: "danger", onclick: save(true) }, "Löschen"),
+     el("button", { type: "button", class: "primary", onclick: save(false) }, "Speichern")].filter(Boolean));
+}
+$("#plan-new").onclick = () => planDialog(null);
+$("#clock-set").onclick = () => {
+  if (!kiosk) return api("POST", "clock", { epoch: Date.now() / 1000 }).then(r => r && toast("Uhr übernommen"));
+  const d = new Date(S.clock.date + "T" + S.clock.text), out = el("span"), draw = () => out.textContent = d.toLocaleString("de-AT", { dateStyle: "medium", timeStyle: "short" });
+  const mk = (l, f) => el("div", { class: "step" }, el("button", { type: "button", onclick: () => { f(-1); draw(); } }, "−"), el("span", {}, l), el("button", { type: "button", onclick: () => { f(1); draw(); } }, "+"));
+  draw();
+  dialog("Uhr stellen", [el("div", { class: "step" }, out), mk("Jahr", n => d.setFullYear(d.getFullYear() + n)), mk("Monat", n => d.setMonth(d.getMonth() + n)), mk("Tag", n => d.setDate(d.getDate() + n)), mk("Stunde", n => d.setHours(d.getHours() + n)), mk("Minute", n => d.setMinutes(d.getMinutes() + n))],
+    [el("button", { type: "button", class: "primary", onclick: async () => { if (await api("POST", "clock", { epoch: d / 1000 })) dlg.close(); } }, "Übernehmen")]);
+};
+
+/* ---------- Einrichtung ---------- */
+const choice = (t, sub, fn) => el("button", { type: "button", class: "item", onclick: fn }, el("span", {}, el("b", {}, t), el("small", {}, sub)), icon("next"));
+function addDialog() {
+  const go = p => () => { dlg.close(); show("setup"); api("POST", p, {}); };
+  dialog("Rollladen hinzufügen", [el("div", { class: "group" },
+    choice("Neuer Shelly", "Frisch ausgepackt oder zurückgesetzt", () => confirmBox("Neue Shellys suchen", "Der Hotspot ist dafür etwa eine Minute aus. Vorhandene Rollläden lassen sich so lange nur am Wandtaster bedienen.", "Suchen", go("setup/wifi-scan"))),
+    choice("Shelly ist schon im Netz", "Sucht alle verbundenen Geräte", go("setup/scan")),
+    choice("Vom alten System übernehmen", "Prüft die früheren IP-Adressen", go("setup/legacy")))], []);
+}
+$("#do-add").onclick = $("#empty-add").onclick = addDialog;
+$("#do-auto").onclick = () => api("PUT", "auto-update", { on: !S.auto_update });
+let places;
+async function placeDialog(then) {
+  places ||= await api("GET", "places");
+  if (!places) return;
+  const save = async d => { if (await api("PUT", "location", d)) { S.location = d; dlg.close(); then?.(); } };
+  const [f, i] = field("Ort in der Nähe", { placeholder: "Ort eintippen" }), box = el("div", { class: "chips" });
+  const draw = () => { const q = i.value.trim().toLowerCase(), hit = places.filter(p => p.toLowerCase().includes(q)); box.replaceChildren(...(hit.length ? hit.map(p => el("button", { type: "button", class: S.location?.name === p ? "on" : "", onclick: () => save({ name: p }) }, p)) : [el("p", { class: "muted" }, "Nicht in der Liste. Der nächste größere Ort genügt, das macht nur ein bis zwei Minuten aus.")])); };
+  i.addEventListener("input", draw); draw();
+  dialog("Standort wählen", [el("p", { class: "muted" }, "Daraus wird berechnet, wann die Sonne auf- und untergeht. Das funktioniert auch ohne Internet."), f, box,
+    el("details", {}, el("summary", {}, "Koordinaten eingeben"), ...(() => {
+      const [a, lat] = field("Breitengrad", { inputMode: "decimal", placeholder: "47,29" }), [b, lon] = field("Längengrad", { inputMode: "decimal", placeholder: "16,21" });
+      return [el("div", { class: "two" }, a, b), el("button", { type: "button", onclick: () => { const x = secs(lat), y = secs(lon); x && y ? save({ lat: x, lon: y }) : toast("Bitte beide Werte eingeben"); } }, "Übernehmen")];
+    })())], []);
+}
+$("#do-place").onclick = () => placeDialog();
+$("#do-net").onclick = () => {
+  const n = S.net, scan = () => { dlg.close(); api("POST", "internet/scan", {}); };
+  if (!n.stick) return dialog("Internet", [el("p", {}, n.lan ? "Der Main-Pi ist per Kabel mit dem Internet verbunden." : "Der Main-Pi hat keinen Internetzugang."),
+    el("p", { class: "muted" }, n.lan ? "Mehr ist nicht nötig." : "Verbinde ihn per LAN-Kabel mit dem Router. Für WLAN brauchst du einen USB-WLAN-Stick, weil das eingebaute WLAN den Hotspot für die Shellys bereitstellt.")], []);
+  dialog("Internet", [el("p", {}, n.wlan ? `Verbunden mit ${n.ssid || "WLAN"}.` : n.ssid ? `${n.ssid} ist gerade nicht erreichbar.` : n.lan ? "Per Kabel verbunden." : "Noch nicht verbunden.")],
+    [n.ssid && el("button", { type: "button", class: "danger", onclick: () => { dlg.close(); api("POST", "internet/forget", {}); } }, "Trennen"),
+     el("button", { type: "button", class: "primary", onclick: scan }, "WLAN suchen")].filter(Boolean));
+};
+$("#do-pass").onclick = () => {
+  const abc = "abcdefghkmnpqrstuvwxyz23456789", rnd = crypto.getRandomValues(new Uint32Array(14));
+  const [f, i] = field("Neues Passwort (8 bis 63 Zeichen)", { value: [...rnd].map(x => abc[x % abc.length]).join(""), maxLength: 63, autocapitalize: "off" });
+  dialog("Hotspot-Passwort ändern", [f, el("p", { class: "muted" }, "Am besten jetzt notieren. Alle Shellys müssen eingeschaltet und verbunden sein, auch noch nicht angelegte. Der Vorgang dauert einige Minuten, bitte so lange nichts ausschalten.")],
+    [el("button", { type: "button", class: "primary", onclick: async () => { if (await api("POST", "setup/password", { password: i.value })) dlg.close(); } }, "Ändern")]);
+};
+$("#do-import").onclick = () => $("#file").click();
+$("#file").onchange = async e => {
+  const f = e.target.files[0]; e.target.value = "";
+  if (!f) return;
+  let d; try { d = JSON.parse(await f.text()); } catch { return toast("Die Datei ist kein gültiges JSON"); }
+  const r = await api("POST", "import", d);
+  if (r) toast(`${r.added} übernommen` + (r.skipped.length ? `, ${r.skipped.length} übersprungen (${r.skipped[0]})` : ""));
+};
+$("#do-prepare").onclick = () => confirmBox("Auf Rollladen-Modus umstellen", "Jeder Shelly startet dabei neu. Danach verriegelt er beide Richtungen selbst und stoppt auch ohne Server. Eigene Schalt-Einstellungen am Gerät gehen verloren.", "Umstellen", () => api("POST", "setup/prepare", {}));
+
+function blindForm(title, b, extra, onsave) {
+  const [f1, name] = field("Name", { value: b.name || "", placeholder: "z. B. Küche", maxLength: 40 });
+  const [f2, up] = field("Fahrzeit hoch (Sekunden)", { value: b.up ?? "", inputMode: "decimal", placeholder: "30" });
+  const [f3, down] = field("Fahrzeit runter (Sekunden)", { value: b.down ?? "", inputMode: "decimal", placeholder: "30" });
+  dialog(title, [f1, el("div", { class: "two" }, f2, f3), ...extra],
+    [el("button", { type: "button", class: "primary", onclick: async () => { if (await onsave({ name: name.value, up: secs(up), down: secs(down) })) dlg.close(); } }, "Speichern")]);
+}
+function testButtons(ip) {
+  const t = d => () => api("POST", "setup/test", { ip, dir: d }).then(r => r && toast("Fährt 1,5 Sekunden"));
+  return [el("button", { type: "button", onclick: t("open") }, "Kurz hoch"), el("button", { type: "button", onclick: t("close") }, "Kurz runter")];
+}
+function renderSetup() {
+  const j = S.job;
+  $("#job").hidden = !j.text && !j.error;
+  $("#job").classList.toggle("err", !!j.error); $("#job .spin").hidden = !j.running;
+  $("#job-text").textContent = j.error || j.text;
+  for (const b of ["#do-add", "#do-net", "#do-pass", "#do-prepare"]) $(b).disabled = j.running;
+  const sw = S.blinds.filter(b => b.profile === "switch").length;
+  $("#prepare").hidden = !sw;
+  $("#prepare-text").textContent = `${sw} ${sw === 1 ? "Shelly läuft" : "Shellys laufen"} noch im Schalter-Modus und ${sw === 1 ? "muss" : "müssen"} umgestellt werden.`;
+  $("#pass-warn").hidden = S.password_changed;
+  $("#place-text").textContent = S.location ? `${S.location.name}, Sonne heute ${S.sun.rise} bis ${S.sun.set}` : "Für Zeitpläne nach Sonnenauf- und -untergang";
+  const n = S.net, u = S.update;
+  $("#net-text").textContent = n.lan ? "Verbunden per Kabel" : n.wlan ? `Verbunden mit ${n.ssid || "WLAN"}` : n.ssid ? `${n.ssid} nicht erreichbar` : "Nicht verbunden";
+  $("#do-auto").setAttribute("aria-checked", String(S.auto_update));
+  $("#update-text").textContent = [`Version ${S.version}`, S.auto_update && u.check, u.last].filter(Boolean).join(". ");
+  if (changed("results", [j.kind, j.results, S.blinds.map(b => b.ip)])) $("#results").replaceChildren(...j.results.map(r => {
+    if (j.kind.startsWith("internet")) return el("div", { class: "row" }, el("div", { class: "t" }, el("b", {}, r.ssid), el("span", {}, `Signal ${r.signal} %${r.secured ? "" : ", ohne Passwort"}`)),
+      el("div", { class: "acts" }, el("button", { class: "primary", onclick: () => {
+        const go = pw => api("POST", "internet/connect", { ssid: r.ssid, password: pw }).then(x => x && dlg.close());
+        if (!r.secured) return go("");
+        const [f, i] = field("WLAN-Passwort", { autocapitalize: "off", maxLength: 63 });
+        dialog(r.ssid, [f], [el("button", { type: "button", class: "primary", onclick: () => go(i.value) }, "Verbinden")]);
+      } }, "Verbinden")));
+    if (r.ssid) return el("div", { class: "row" }, el("div", { class: "t" }, el("b", {}, r.ssid), el("span", {}, `Signal ${r.signal} %`)),
+      el("div", { class: "acts" }, el("button", { class: "primary", onclick: () => {
+        const [pf, pw] = field("Passwort des Shelly-WLANs", { type: "password" });
+        blindForm("Neuen Shelly einrichten", {}, r.secured ? [pf] : [], d => api("POST", "setup/onboard", { ...d, ssid: r.ssid, password: pw.value }));
+      } }, "Einrichten")));
+    const mine = S.blinds.find(b => b.ip === r.ip);
+    return el("div", { class: "row" }, el("div", { class: "t" }, el("b", {}, mine ? mine.name : r.name || r.model || "Shelly"), el("span", {}, `${r.ip}, ${r.mac}`)),
+      el("div", { class: "acts" }, ...testButtons(r.ip), mine ? el("button", { disabled: true }, "Angelegt") :
+        el("button", { class: "primary", onclick: () => blindForm("Rollladen anlegen", { name: r.name }, [el("p", { class: "muted" }, "Wofür ist dieses Gerät? Zum Erkennen kurz fahren lassen:"), el("div", { class: "chips" }, ...testButtons(r.ip))], d => api("POST", "setup/adopt", { ...d, ip: r.ip })) }, "Anlegen")));
+  }));
+  if (changed("manage", S.blinds.map(b => [b.id, b.name, b.ip, b.up, b.down, b.calibrated, b.online, b.profile, b.error]))) $("#manage").replaceChildren(...(S.blinds.length ? S.blinds.map(b =>
+    choice(b.name, `${b.ip}, ${b.online === false || b.error ? status(b) : b.calibrated ? "eingemessen" : `hoch ${b.up} s, runter ${b.down} s`}`, () => editDialog(b))) : [el("p", { class: "item muted" }, "Noch keine angelegt.")]));
+}
+function timesDialog(b, up, down) {
+  const others = S.blinds.filter(o => o.id !== b.id), sel = new Set(), box = chips(others.map(o => [o.id, `${o.name} (${o.up}/${o.down} s)`]), sel);
+  dialog("Zeiten übernehmen", [el("p", {}, `Hoch ${String(up).replace(".", ",")} s, runter ${String(down).replace(".", ",")} s, auch für „${b.name}“ selbst. Für welche Fenster noch?`), box],
+    [el("button", { type: "button", onclick: () => { others.forEach(o => sel.add(o.id)); [...box.children].forEach(c => c.classList.add("on")); } }, "Alle wählen"),
+     el("button", { type: "button", class: "primary", onclick: async () => {
+       if (!sel.size) return toast("Bitte mindestens ein Fenster wählen");
+       if (await api("PUT", "times", { blinds: [b.id, ...sel], up, down })) { dlg.close(); toast("Fahrzeiten übernommen"); }
+     } }, "Übernehmen")]);
+}
+function editDialog(b) {
+  const x = (t, c, f) => el("button", { type: "button", class: c, onclick: f }, t);
+  blindForm(b.name, b, [el("div", { class: "chips" }, ...testButtons(b.ip),
+    b.profile === "cover" && x("Einmessen", "", () => confirmBox("Einmessen", `„${b.name}“ fährt einmal ganz auf und zu. Danach kennt der Shelly die genaue Position. Der Motor braucht dafür Endschalter.`, "Starten", () => api("POST", `blinds/${b.id}/calibrate`, {}))),
+    b.profile === "cover" && x("Richtung tauschen", "", async () => { if (await api("POST", `blinds/${b.id}/invert`, {})) toast("Richtung getauscht"); }),
+    S.blinds.length > 1 && x("Zeiten übernehmen …", "", () => {
+      const [up, down] = [...form.querySelectorAll("input[inputmode=decimal]")].map(secs);
+      if (!up || !down) return toast("Bitte zuerst beide Fahrzeiten eingeben");
+      timesDialog(b, up, down);
+    }),
+    x("Löschen", "danger", () => confirmBox("Löschen", `„${b.name}“ aus der Liste entfernen? Am Shelly selbst ändert sich nichts.`, "Löschen", () => api("DELETE", "blinds/" + b.id))))],
+    d => api("PATCH", "blinds/" + b.id, d));
+}
+
+/* ---------- Live-Verbindung ---------- */
+let es, last = 0;
+function connect() {
+  es?.close(); last = Date.now();
+  es = new EventSource("/api/events");
+  es.onmessage = e => {
+    S = JSON.parse(e.data); last = Date.now(); $("#offline").hidden = true;
+    if (version && version !== S.version) return location.reload();
+    version = S.version; render();
+  };
+}
+connect();
+setInterval(() => { if (Date.now() - last > 12000) { $("#offline").hidden = false; connect(); } }, 4000);

@@ -1,0 +1,460 @@
+import asyncio
+import json
+from datetime import datetime
+
+import pytest
+from aiohttp.test_utils import TestClient, TestServer
+
+from blindcontrol.app import make_app
+from blindcontrol.config import Settings
+from blindcontrol.manager import Manager
+from blindcontrol.shelly import ShellyError
+from blindcontrol.sim import SimShelly, start_world
+from blindcontrol.store import Store, clean_time, parse_import
+from blindcontrol.wifi import Wifi, WifiError, split_terse
+
+
+@pytest.fixture
+async def world(tmp_path):
+    wifi = await start_world()
+    m = Manager(Settings({"BC_SIM": "1"}), Store(str(tmp_path)), wifi)
+    c = TestClient(TestServer(make_app(m)))
+    await c.start_server()
+    yield m, c, {d.ip: d for d in wifi.running}
+    await c.close()
+    for d in wifi.running:
+        await d.stop()
+
+
+async def until(f, t=25):
+    for _ in range(int(t * 20)):
+        if f():
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError("Zeit abgelaufen")
+
+
+async def job(m, c, path, data=None):
+    r = await c.post("/api/" + path, json=data or {})
+    assert r.status == 200, await r.text()
+    await until(lambda: not m.job["running"], 40)
+    return m.job
+
+
+async def test_scan_adopt_move_position(world):
+    m, c, dev = world
+    j = await job(m, c, "setup/scan")
+    assert [r["ip"] for r in j["results"]] == [f"127.0.8.{i}" for i in range(2, 7)]
+    bid = (await (await c.post("/api/setup/adopt", json={"ip": "127.0.8.2", "name": "Bad", "up": 8, "down": 6})).json())["id"]
+    await until(lambda: m.rt[bid].online)
+    assert (await c.post(f"/api/blinds/{bid}/position", json={"pos": 50})).status == 400  # noch unbekannt
+    await until(lambda: dev["127.0.8.2"].cfg["maxtime_open"] == 8.8)
+    dev["127.0.8.2"].up = dev["127.0.8.2"].down = m.get(bid)["up"] = m.get(bid)["down"] = 2.0
+    dev["127.0.8.2"].cfg["maxtime_close"] = 2.2
+    await c.post(f"/api/blinds/{bid}/close", json={})
+    await until(lambda: m.rt[bid].pos == 0 and m.rt[bid].state == "stopped")
+    await c.post(f"/api/blinds/{bid}/position", json={"pos": 50})
+    assert dev["127.0.8.2"].calls[-2][1]["duration"] == 1.0  # der Shelly stoppt selbst
+    await until(lambda: m.rt[bid].state == "stopped")
+    assert abs(dev["127.0.8.2"].real - 50) < 3 and abs(m.rt[bid].pos - 50) < 6
+    assert Store(m.store.path.rsplit("/", 1)[0]).blinds[0]["name"] == "Bad"
+
+
+async def test_switch_profile_is_converted(world):
+    m, c, dev = world
+    d = dev["127.0.8.6"]
+    await c.post("/api/setup/test", json={"ip": d.ip, "dir": "open"})
+    assert d.calls[-1][1]["toggle_after"] == 1.5
+    b = m.add("Alt", d.ip, 10, 20)
+    await until(lambda: m.rt[b["id"]].profile == "switch")
+    assert (await c.post(f"/api/blinds/{b['id']}/open", json={})).status == 502
+    j = await job(m, c, "setup/prepare")
+    assert not j["error"] and d.profile == "cover" and d.cfg["maxtime_close"] == 22
+    assert d.outputs == [False, False]
+    assert (await c.post(f"/api/blinds/{b['id']}/open", json={})).status == 200
+
+
+async def test_onboard_new(world):
+    m, c, dev = world
+    j = await job(m, c, "setup/wifi-scan")
+    ssid = j["results"][0]["ssid"]
+    j = await job(m, c, "setup/onboard", {"ssid": ssid, "name": "Küche", "up": 9, "down": 8})
+    assert not j["error"], j
+    b = m.store.blinds[0]
+    assert (b["name"], b["ip"], b["mac"]) == ("Küche", "127.0.8.7", "485519A19938")  # .2 bis .6 sind belegt
+    new = m.wifi.running[-1]
+    assert new.profile == "cover" and new.sta["ssid"] == "ShellyAP"
+    j = await job(m, c, "setup/onboard", {"ssid": "ShellyWeg"})
+    assert "nicht gefunden" in j["error"] and len(m.store.blinds) == 1
+
+
+async def test_change_password(world, monkeypatch):
+    m, c, dev = world
+    m.add("A", "127.0.8.2")
+    for bad in ("kurz", "mit leer zeichen", "ümlaut123", "simulation", None):
+        assert (await c.post("/api/setup/password", json={"password": bad})).status == 400
+    assert not (await job(m, c, "setup/password", {"password": "neuesPasswort1"}))["error"]
+    assert m.wifi.password == "neuesPasswort1" == Store(m.store.path.rsplit("/", 1)[0]).load_hotspot()["passwort"]
+    for d in dev.values():  # auch nicht angelegte Geraete, altes Passwort ist weg
+        assert d.sta["pass"] == "neuesPasswort1" and not d.sta1["enable"] and d.sta["ip"] == d.ip
+    for path in ("state", "export"):
+        assert "neuesPasswort1" not in await (await c.get("/api/" + path)).text()
+
+    # Ein Geraet uebernimmt das neue Passwort nicht: alles zurueck
+    d3 = dev["127.0.8.3"]
+    monkeypatch.setattr("blindcontrol.shelly.Shelly.wait_ready", short_wait)
+    d3.reject = "zweites123"
+    j = await job(m, c, "setup/password", {"password": "zweites123"})
+    assert "Das bisherige gilt weiter" in j["error"] and "Noch nicht" not in j["error"]
+    assert m.wifi.password == "neuesPasswort1" == m.s.hotspot_password
+    assert all(d.sta["pass"] == "neuesPasswort1" for d in dev.values())
+
+    # Ausgeschalteter Rollladen: gar nicht erst anfangen
+    m.add("Aus", "127.0.8.99")
+    j = await job(m, c, "setup/password", {"password": "drittes123"})
+    assert "Nichts geändert" in j["error"] and "Aus" in j["error"] and m.wifi.password == "neuesPasswort1"
+
+
+async def short_wait(self, seconds=0, profile=None):
+    for _ in range(6):
+        try:
+            return await self.info(timeout=1)
+        except ShellyError:
+            await asyncio.sleep(0.2)
+    raise ShellyError("weg")
+
+
+def test_no_password_in_repo():
+    import subprocess
+    old = "shelly" + "pass"
+    assert subprocess.run(["grep", "-rqI", old, "server", "config", "image", "tests", "README.md"]).returncode == 1
+
+
+def test_setup_password_rules(tmp_path):
+    import os
+    import subprocess
+    boot = tmp_path / "boot"
+    boot.mkdir()
+    state = tmp_path / "root/var/lib/blindcontrol/hotspot.json"
+
+    def run(pw):
+        (boot / "blindcontrol.txt").write_text(f"rolle=server\r\nhotspot_passwort={pw}\r\n")
+        subprocess.run(["python3", "image/files/usr/local/lib/blindcontrol/setup.py"], check=True,
+                       env=os.environ | {"BC_BOOT": str(boot), "BC_ROOT": str(tmp_path / "root")})
+        d = json.loads(state.read_text())
+        nm = (tmp_path / "root/etc/NetworkManager/system-connections/blindcontrol-hotspot.nmconnection").read_text()
+        assert f"psk={d['passwort']}\n" in nm
+        return d["passwort"]
+    first = run("")
+    assert len(first) == 16 and run("") == first      # zufaellig, bleibt aber gleich
+    assert run("vorgabe123") == "vorgabe123"
+    Store(str(state.parent)).save_hotspot("ausDerApp1")
+    assert run("vorgabe123") == "ausDerApp1"          # alte Vorgabe ueberschreibt nicht
+    assert run("andere1234") == "andere1234"          # neue Vorgabe schon
+
+
+async def test_new_shelly_never_gets_old_address(tmp_path):
+    m = Manager(Settings({}), Store(str(tmp_path)), None)
+
+    class Silent:
+        async def info(self, timeout):
+            raise ShellyError("aus")
+    m.shelly = lambda ip: Silent()
+    assert await m._free_ip() == "192.168.8.7"  # .2 bis .6 gehoeren zum Altbestand
+
+
+async def test_all_offline_device_does_not_block(world):
+    m, c, dev = world
+    for i in (2, 3, 99):
+        m.add(f"R{i}", f"127.0.8.{i}")
+    r = await (await c.post("/api/all/close", json={})).json()
+    assert len(r["failed"]) == 1 and r["failed"][0].startswith("R99")
+    assert dev["127.0.8.2"].state == dev["127.0.8.3"].state == "closing"
+    await c.post("/api/all/stop", json={})
+    assert dev["127.0.8.2"].state == "stopped"
+
+
+async def test_calibrate(world):
+    m, c, dev = world
+    b = m.add("A", "127.0.8.4")
+    await until(lambda: m.rt[b["id"]].online)
+    j = await job(m, c, f"blinds/{b['id']}/calibrate")
+    assert not j["error"]
+    await c.post(f"/api/blinds/{b['id']}/position", json={"pos": 90})
+    await until(lambda: m.rt[b["id"]].pos == 90)
+
+
+async def test_schedules(world):
+    m, c, dev = world
+    b, b2 = m.add("A", "127.0.8.2"), m.add("B", "127.0.8.4")
+    plan = {"time": "07:30", "days": [0], "blinds": [b["id"]], "pos": 0}
+    assert (await c.put("/api/schedules", json={"schedules": [plan]})).status == 200
+    for bad in ({"time": "25:00"}, {"days": []}, {"blinds": []}, {"blinds": ["x"]}):
+        assert (await c.put("/api/schedules", json={"schedules": [plan | bad]})).status == 400
+    assert m.next_run(datetime(2026, 12, 29, 8))["day"] == "2027-01-04"
+    await m.run_due(datetime(2026, 12, 29, 7, 30))  # Dienstag
+    assert dev["127.0.8.2"].state == "stopped"
+    await m.run_due(datetime(2026, 12, 28, 7, 30))  # Montag
+    assert dev["127.0.8.2"].state == "closing" and dev["127.0.8.4"].state == "stopped"
+    await c.post("/api/all/stop", json={})
+    await m.run_due(datetime(2026, 12, 28, 7, 31))
+    assert dev["127.0.8.2"].state == "stopped"  # nicht doppelt
+    m.last_check = datetime(2026, 12, 28, 7, 28)
+    await m.run_due(datetime(2026, 12, 28, 7, 33))
+    assert dev["127.0.8.2"].state == "closing"  # nach kurzer Pause nachgeholt
+    await c.delete("/api/blinds/" + b["id"], json={})
+    assert m.store.schedules == []  # darf nicht zu "alle" werden
+
+
+async def test_requests_from_other_sites_are_refused(world):
+    m, c, dev = world
+    assert (await c.post("/api/all/open", json={}, headers={"Origin": "http://evil.example"})).status == 403
+    assert (await c.post("/api/all/open", data="x")).status == 415
+    assert (await c.post("/api/setup/test", json={"ip": "10.0.0.1"})).status == 400
+    assert (await c.post("/api/setup/onboard", json={"ssid": "x; id"})).status == 400
+    assert (await c.patch("/api/blinds/nix", json={})).status == 404
+    assert (await c.post("/api/import", data="{", headers={"Content-Type": "application/json"})).status == 400
+    r = await c.get("/")
+    assert r.status == 200 and "Rollläden" in await r.text()
+
+
+async def test_foreign_mac(world):
+    m, c, dev = world
+    b = m.add("A", "127.0.8.2", mac="000000000000")
+    await until(lambda: m.rt[b["id"]].online is False)
+    assert "anderer Shelly" in m.rt[b["id"]].error
+
+
+def test_import_formats(tmp_path):
+    old = json.load(open("config/alt-Config-2023-04-07.json"))
+    assert parse_import(old) == [{"name": "Rollladen 2", "ip": "192.168.8.2", "mac": "", "up": 7, "down": 5}]
+    assert len(parse_import(json.load(open("config/altbestand.json")))) == 12
+    assert parse_import(["192.168.8.9"])[0]["name"] == "Rollladen 9"
+    with pytest.raises(ValueError):
+        parse_import({"x": 1})
+    assert (clean_time(5000), clean_time(None), clean_time("7"), clean_time("nan")) == (5, 30, 7, 30)
+
+
+def test_store_survives_broken_file(tmp_path):
+    s = Store(str(tmp_path))
+    s.blinds = [{"id": "1"}]
+    s.save(); s.save()
+    open(s.path, "w").write("{kaputt")
+    assert Store(str(tmp_path)).blinds == [{"id": "1"}]
+
+
+async def test_hotspot_returns_after_failure(monkeypatch):
+    calls = []
+
+    class W(Wifi):
+        async def nmcli(self, *a, timeout=60):
+            calls.append(a)
+            if a[-1] == "blindcontrol-setup" and "up" in a:
+                raise WifiError("falsch")
+            return "Shelly\\:X:70:\nNachbar:90:WPA2\nShellyAP:50:WPA2\n"
+
+    async def fast(_):
+        pass
+    monkeypatch.setattr("blindcontrol.wifi.asyncio.sleep", fast)
+    w = W(Settings({}))
+    with pytest.raises(WifiError):
+        await w.with_shelly_ap("ShellyX", "", None)
+    assert calls[-1][-4:] == ("connection", "up", "id", "blindcontrol-hotspot")
+    assert await w.scan() == [{"ssid": "Shelly:X", "signal": 70, "secured": False}]
+    assert calls[-1][-3:] == ("up", "id", "blindcontrol-hotspot")
+    assert split_terse(r"a\:b:c") == ["a:b", "c"]
+
+
+def test_installer_role_file():
+    path = "image/files/usr/local/lib/blindcontrol/installer.py"
+    src = open(path).read().replace("STICK = root_disk()", 'STICK = "sda"')
+    ns = {"__name__": "installer"}
+    exec(compile(src, path, "exec"), ns)
+    text = "# x\r\nrolle=installer\r\nautomatisch=server\r\nhotspot_passwort=geheim123\r\n"
+    assert ns["set_role"](text, "server") == "# x\r\nrolle=server\r\nautomatisch=\r\nhotspot_passwort=geheim123\r\n"
+    assert "geheim" not in ns["set_role"](text, "anzeige")
+
+
+VIENNA = {"name": "Wien"}
+
+
+def test_sun_times(monkeypatch):
+    import time
+    from datetime import date
+    from blindcontrol.sun import sun_times
+    monkeypatch.setenv("TZ", "Europe/Vienna")
+    time.tzset()
+    # Vergleichswerte fuer Wien aus der Bibliothek astral
+    for day, rise, down in ((date(2026, 6, 21), "04:54", "20:58"), (date(2026, 12, 21), "07:42", "16:02"),
+                            (date(2026, 3, 20), "05:58", "18:06"), (date(2026, 9, 23), "06:42", "18:50")):
+        for got, want in zip(sun_times(day, 48.21, 16.37), (rise, down)):
+            diff = got.hour * 60 + got.minute - int(want[:2]) * 60 - int(want[3:])
+            assert abs(diff) <= 1, (day, got, want)
+    assert sun_times(date(2026, 6, 21), 75, 20) == (None, None)
+
+
+async def test_sun_schedule(world):
+    m, c, dev = world
+    b = m.add("A", "127.0.8.2")
+    plan = {"when": "sunset", "offset": 30, "days": list(range(7)), "all": True, "pos": 0}
+    assert (await c.put("/api/schedules", json={"schedules": [plan]})).status == 400  # Standort fehlt
+    assert (await c.put("/api/location", json={"lat": 99, "lon": 0})).status == 400
+    assert (await c.put("/api/location", json=VIENNA)).status == 200
+    assert (await c.put("/api/schedules", json={"schedules": [plan | {"offset": 999}]})).status == 400
+    rise = {"when": "sunrise", "limit": "08:00", "days": list(range(7)), "all": True, "pos": 100}
+    assert (await c.put("/api/schedules", json={"schedules": [plan, rise]})).status == 200
+    day = datetime(2026, 12, 28, 12)
+    down = m.fires_at(m.store.schedules[1], day)
+    assert abs((down - datetime(2026, 12, 28, 16, 38)).total_seconds()) < 180
+    assert m.fires_at(m.store.schedules[0], day).strftime("%H:%M") == "08:00"  # nicht vor 8 Uhr
+    await m.run_due(down)
+    assert dev["127.0.8.2"].state == "closing"
+    assert m.next_run(day)["who"] == "alle"
+
+
+async def test_old_schedule_format_still_works(world):
+    m, c, dev = world
+    m.store.schedules = [{"time": "07:30", "days": [0], "all": True, "blinds": [], "pos": 0, "on": True}]
+    assert m.next_run(datetime(2026, 12, 28, 7))["time"] == "07:30"
+
+
+async def test_copy_times(world):
+    m, c, dev = world
+    a, b, x = m.add("A", "127.0.8.2", 20, 18), m.add("B", "127.0.8.4", 30, 30), m.add("C", "127.0.8.5", 31, 31)
+    assert (await c.put("/api/times", json={"blinds": [], "up": 5, "down": 5})).status == 400
+    assert (await c.put("/api/times", json={"blinds": [a["id"]], "up": 5})).status == 400
+    r = await c.put("/api/times", json={"blinds": [a["id"], b["id"]], "up": 22.5, "down": 19})
+    assert r.status == 200
+    assert [(q["up"], q["down"]) for q in (a, b, x)] == [(22.5, 19), (22.5, 19), (31, 31)]
+
+
+async def test_internet(world):
+    m, c, dev = world
+    j = await job(m, c, "internet/scan")
+    assert j["results"][0]["ssid"] == "Zuhause"
+    j = await job(m, c, "internet/connect", {"ssid": "Zuhause", "password": "falsch123"})
+    assert "Passwort" in j["error"] and not m.net["ssid"]
+    j = await job(m, c, "internet/connect", {"ssid": "Zuhause", "password": "richtig1"})
+    assert not j["error"] and m.net["wlan"] and m.net["ssid"] == "Zuhause"
+    assert "richtig1" not in await (await c.get("/api/state")).text() + await (await c.get("/api/export")).text()
+    await c.post("/api/internet/forget", json={})
+    assert not m.net["wlan"] and not m.net["ssid"]
+
+
+@pytest.fixture
+def updater(tmp_path):
+    """Echter Updater gegen einen lokalen Webserver und echte Serverprozesse."""
+    import functools
+    import hashlib
+    import http.server
+    import os
+    import shutil
+    import socket
+    import subprocess
+    import sys
+    import threading
+    app, www = tmp_path / "opt/blindcontrol", tmp_path / "www"
+    www.mkdir()
+    shutil.copytree("server", app / "a/server", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree("config", app / "a/config")
+    os.symlink("a", app / "aktuell")
+    web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(
+        http.server.SimpleHTTPRequestHandler, directory=str(www)))
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    script = tmp_path / "restart.sh"
+    script.write_text(f"""#!/bin/bash
+[ -f {tmp_path}/pid ] && P=$(cat {tmp_path}/pid) && kill $P && while kill -0 $P 2>/dev/null; do sleep 0.1; done
+cd {app}/aktuell
+env BC_PORT={port} BC_DATA={tmp_path}/data BC_SCAN_NETS=127.0.9.0/30 PYTHONPATH={app}/aktuell/server \
+  {sys.executable} -m blindcontrol >> {tmp_path}/log 2>&1 &
+echo $! > {tmp_path}/pid
+""")
+    env = os.environ | {"BC_ROOT": str(tmp_path), "BC_UPDATE_URL": f"http://127.0.0.1:{web.server_port}",
+                        "BC_UPDATE_SERVER": f"http://127.0.0.1:{port}", "BC_UPDATE_WAIT": "6",
+                        "BC_UPDATE_RESTART": f"bash {script}"}
+
+    class U:
+        link, status = app / "aktuell", tmp_path / "var/lib/blindcontrol-update/status.json"
+
+        def publish(self, version, breakage=None, digest=None):
+            src = tmp_path / "src"
+            shutil.rmtree(src, ignore_errors=True)
+            shutil.copytree(app / "a/server", src / "server", ignore=shutil.ignore_patterns("__pycache__"))
+            shutil.copytree("config", src / "config")
+            init = src / "server/blindcontrol/__init__.py"
+            init.write_text(f'__version__ = "{version}"\n')
+            if breakage:
+                with open(src / "server/blindcontrol" / breakage[0], "a") as f:
+                    f.write(breakage[1])
+            subprocess.run(["tar", "-czf", www / "blindcontrol-app.tar.gz", "-C", src, "server", "config"], check=True)
+            real = hashlib.sha256((www / "blindcontrol-app.tar.gz").read_bytes()).hexdigest()
+            (www / "version.json").write_text(json.dumps({"version": version, "sha256": digest or real}))
+
+        def run(self):
+            subprocess.run([sys.executable, "image/files/usr/local/lib/blindcontrol/update.py"], env=env, check=True)
+            return json.loads(self.status.read_text())
+
+        def restart(self):
+            subprocess.run(["bash", script])
+
+        def running(self):
+            import time
+            import urllib.request
+            for _ in range(40):
+                try:
+                    return json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/state", timeout=2))["version"]
+                except OSError:
+                    time.sleep(0.2)
+    u = U()
+    u.restart()
+    assert u.running() == "2.0.0"
+    yield u
+    subprocess.run(["bash", "-c", f"kill $(cat {tmp_path}/pid)"])
+    web.shutdown()
+
+
+def test_update_ab(updater):
+    import os
+    u = updater
+    assert "Noch keine Version" in u.run()["check"]
+    u.publish("2.0.1", digest="0" * 64)                 # beschaedigter Download
+    assert "fehlgeschlagen" in u.run()["check"] and u.running() == "2.0.0"
+    u.publish("2.0.1")
+    assert "2.0.1 eingespielt" in u.run()["last"]
+    assert u.running() == "2.0.1" and os.readlink(u.link) == "b"
+    u.publish("2.0.0")                                  # nie auf eine aeltere Version
+    u.run()
+    assert u.running() == "2.0.1"
+
+
+def test_update_rolls_back(updater):
+    import os
+    u = updater
+    u.publish("2.1.0", ("config.py", "\nSyntaxfehler hier\n"))   # laesst sich nicht laden
+    assert "fehlerhaft" in u.run()["last"] and os.readlink(u.link) == "a"
+    u.publish("2.2.0", ("manager.py", "\nasync def _x(self):\n    raise SystemExit(1)\nManager.start = _x\n"))
+    st = u.run()                                        # laedt, stuerzt aber beim Start ab
+    assert "wiederhergestellt" in st["last"] and u.running() == "2.0.0" and st["bad"] == ["2.1.0", "2.2.0"]
+    u.run()
+    assert os.readlink(u.link) == "a"                   # kaputte Version wird nicht erneut versucht
+    u.publish("2.3.0")
+    assert "2.3.0 eingespielt" in u.run()["last"]
+
+
+def test_update_after_power_loss(updater):
+    import os
+    u = updater
+    u.publish("2.0.1")
+    u.run()
+    # Stromausfall direkt nach dem Umschalten auf eine Version, die nicht startet
+    broken = u.link.parent / "a/server/blindcontrol/__main__.py"
+    broken.write_text("raise SystemExit(1)\n")
+    os.remove(u.link)
+    os.symlink("a", u.link)
+    st = json.loads(u.status.read_text()) | {"pending": {"to": "2.9.9", "back": "b"}}
+    u.status.write_text(json.dumps(st))
+    u.restart()
+    assert "wiederhergestellt" in u.run()["last"] and u.running() == "2.0.1"

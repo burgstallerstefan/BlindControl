@@ -1,0 +1,153 @@
+"""Hotspot und WLAN ueber NetworkManager. Ohne Shell, daher keine Befehlseinschleusung."""
+import asyncio
+import re
+
+SETUP_CON = "blindcontrol-setup"
+INTERNET_CON = "blindcontrol-internet"
+
+
+class WifiError(Exception):
+    pass
+
+
+def split_terse(line):
+    """Zerlegt eine Zeile von `nmcli -t` (Doppelpunkte sind mit \\ maskiert)."""
+    return [re.sub(r"\\(.)", r"\1", p) for p in re.split(r"(?<!\\):", line)]
+
+
+class Wifi:
+    def __init__(self, settings):
+        self.s = settings
+
+    async def nmcli(self, *args, timeout=60):
+        try:
+            p = await asyncio.create_subprocess_exec(
+                "nmcli", *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        except FileNotFoundError:
+            raise WifiError("NetworkManager ist auf diesem System nicht installiert")
+        try:
+            out, err = await asyncio.wait_for(p.communicate(), timeout)
+        except asyncio.TimeoutError:
+            p.kill()
+            await p.wait()
+            raise WifiError("WLAN antwortet nicht")
+        if p.returncode:
+            raise WifiError(err.decode(errors="replace").strip() or "WLAN-Fehler")
+        return out.decode(errors="replace")
+
+    async def hotspot_down(self):
+        try:
+            await self.nmcli("connection", "down", "id", self.s.hotspot_con)
+        except WifiError:
+            pass  # war schon aus
+
+    async def hotspot_up(self):
+        last = None
+        for _ in range(5):
+            try:
+                await self.nmcli("--wait", "30", "connection", "up", "id", self.s.hotspot_con)
+                return
+            except WifiError as e:
+                last = e
+                await asyncio.sleep(3)
+        raise WifiError(f"Hotspot startet nicht: {last}")
+
+    async def internet(self):
+        """Verbindungen, die ins Internet fuehren koennen."""
+        out = await self.nmcli("-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", timeout=15)
+        rows = [(split_terse(line) + [""] * 4)[:4] for line in out.splitlines()]
+        routes = await self.nmcli("-t", "-f", "DEVICE,DEFAULT", "connection", "show", "--active", timeout=15)
+        default = {split_terse(line)[0] for line in routes.splitlines() if line.endswith(":yes")}
+        stick = next((r for r in rows if r[0] == self.s.internet_iface), None)
+        return {"lan": any(r[1] == "ethernet" and r[0] in default for r in rows),
+                "stick": stick is not None,
+                "wlan": bool(stick and stick[2] == "connected")}
+
+    async def internet_scan(self):
+        out = await self.nmcli("-t", "-f", "SSID,SIGNAL,SECURITY", "device", "wifi", "list",
+                               "ifname", self.s.internet_iface, "--rescan", "yes")
+        nets = {}
+        for line in out.splitlines():
+            ssid, signal, sec = (split_terse(line) + ["", "", ""])[:3]
+            if ssid and ssid != self.s.hotspot_ssid and int(signal or 0) > nets.get(ssid, {}).get("signal", -1):
+                nets[ssid] = {"ssid": ssid, "signal": int(signal or 0), "secured": sec not in ("", "--")}
+        return sorted(nets.values(), key=lambda n: -n["signal"])
+
+    async def internet_connect(self, ssid, password):
+        await self.internet_forget()
+        args = ["connection", "add", "save", "no", "type", "wifi", "con-name", INTERNET_CON,
+                "ifname", self.s.internet_iface, "ssid", ssid]
+        if password:
+            args += ["wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", password]
+        await self.nmcli(*args)
+        try:
+            await self.nmcli("--wait", "45", "connection", "up", "id", INTERNET_CON)
+        except WifiError:
+            await self.internet_forget()
+            raise WifiError(f"Verbindung mit {ssid} fehlgeschlagen. Stimmt das Passwort?")
+
+    async def internet_forget(self):
+        try:
+            await self.nmcli("connection", "delete", "id", INTERNET_CON)
+        except WifiError:
+            pass
+
+    async def set_password(self, password):
+        """Startet den Hotspot mit neuem Passwort. Dauerhaft wird es beim Systemstart aus hotspot.json."""
+        await self.nmcli("connection", "modify", "--temporary", "id", self.s.hotspot_con,
+                         "wifi-sec.psk", password)
+        await self.hotspot_down()
+        await asyncio.sleep(2)
+        await self.hotspot_up()
+
+    async def scan(self):
+        """Neue Shellys spannen ein eigenes WLAN auf. Der Hotspot muss dabei kurz aus sein."""
+        found = {}
+        await self.hotspot_down()
+        try:
+            await asyncio.sleep(2)
+            for _ in range(3):
+                try:
+                    out = await self.nmcli("-t", "-f", "SSID,SIGNAL,SECURITY", "device", "wifi",
+                                           "list", "ifname", self.s.wifi_iface, "--rescan", "yes")
+                except WifiError:
+                    await asyncio.sleep(3)
+                    continue
+                for line in out.splitlines():
+                    ssid, signal, sec = (split_terse(line) + ["", "", ""])[:3]
+                    if ssid.lower().startswith("shelly") and ssid != self.s.hotspot_ssid:
+                        found[ssid] = {"ssid": ssid, "signal": int(signal or 0),
+                                       "secured": sec not in ("", "--")}
+                await asyncio.sleep(2)
+        finally:
+            await self.hotspot_up()
+        return sorted(found.values(), key=lambda n: -n["signal"])
+
+    async def with_shelly_ap(self, ssid, password, action):
+        """Verbindet mit dem WLAN eines neuen Shelly, fuehrt action(ip) aus, stellt den Hotspot wieder her."""
+        await self.hotspot_down()
+        try:
+            await asyncio.sleep(2)
+            # "save no": Ubuntu ruft beim Speichern netplan auf und blockiert NetworkManager so lange
+            args = ["connection", "add", "save", "no", "type", "wifi", "con-name", SETUP_CON,
+                    "ifname", self.s.wifi_iface, "ssid", ssid, "autoconnect", "no", "ipv6.method", "disabled"]
+            if password:
+                args += ["wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", password]
+            await self.nmcli(*args)
+            last = None
+            for _ in range(3):
+                try:
+                    await self.nmcli("--wait", "45", "connection", "up", "id", SETUP_CON)
+                    break
+                except WifiError as e:
+                    last = e
+                    await asyncio.sleep(3)
+            else:
+                raise WifiError(f"Verbindung mit {ssid} fehlgeschlagen: {last}")
+            return await action("192.168.33.1")
+        finally:
+            try:
+                await self.nmcli("connection", "delete", "id", SETUP_CON)
+            except WifiError:
+                pass
+            await self.hotspot_up()

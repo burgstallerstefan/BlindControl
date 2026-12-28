@@ -1,0 +1,753 @@
+"""Rolllaeden: Zustand, Fahrbefehle, Zeitplaene und Einrichtung."""
+import asyncio
+import json
+import os
+import re
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import aiohttp
+
+from .shelly import Shelly, ShellyError
+from .sun import PLACES, sun_times
+from .store import clean_time, new_blind, parse_import
+from .wifi import WifiError
+
+CLOCK = r"([01]\d|2[0-3]):[0-5]\d"
+ACTIONS = {"open", "close", "stop"}
+LEGACY = Path(__file__).resolve().parents[2] / "config" / "altbestand.json"
+SYNC_FLAG = "/run/systemd/timesync/synchronized"
+
+
+class Runtime:
+    """Fluechtiger Zustand eines Rollladens."""
+
+    def __init__(self, pos):
+        self.online = None
+        self.state = "stopped"
+        self.profile = None
+        self.calibrated = False
+        self.pos = pos          # 0 = zu, 100 = offen, None = unbekannt
+        self.moved_at = None    # Zeitpunkt der letzten Positionsberechnung
+        self.stop_at = None     # vorgegebenes Fahrtende, wenn wir eine Dauer mitgegeben haben
+        self.travel = 0         # gefahrener Weg in %, solange die Position unbekannt ist
+        self.error = ""
+        self.lock = asyncio.Lock()
+
+
+class Manager:
+    def __init__(self, settings, store, wifi):
+        self.s, self.store, self.wifi = settings, store, wifi
+        hotspot = store.load_hotspot()
+        settings.hotspot_password = hotspot.get("passwort", settings.hotspot_password)
+        self.password_changed = hotspot.get("quelle") != "txt"
+        self.rt = {}
+        self.tasks = {}
+        self.listeners = set()
+        self.job = {"running": False, "kind": "", "text": "", "error": "", "results": []}
+        self.job_task = None
+        self.clock_set = False
+        self.last_check = None
+        self.net = {"lan": False, "stick": False, "wlan": False, "ssid": ""}
+        self.session = None
+        self.sched_task = None
+
+    async def start(self):
+        self.session = aiohttp.ClientSession(connector=aiohttp.TCPConnector(limit=100, force_close=True))
+        for b in self.store.blinds:
+            self._watch(b)
+        self._import_file()
+        self.sched_task = asyncio.create_task(self._schedule_loop())
+        self.net_task = asyncio.create_task(self._net_loop())
+
+    def _import_file(self):
+        """Liste von der Boot-Partition, nur solange noch nichts angelegt ist."""
+        if self.store.blinds or not self.s.import_file or not os.path.exists(self.s.import_file):
+            return
+        try:
+            with open(self.s.import_file, encoding="utf-8-sig") as f:
+                print(f"Import: {self.import_list(json.load(f))}", flush=True)
+        except (OSError, ValueError) as e:
+            print(f"Import fehlgeschlagen: {e}", flush=True)
+
+    async def stop(self):
+        tasks = [*self.tasks.values(), self.sched_task, self.net_task]
+        if self.job_task and not self.job_task.done():
+            tasks.append(self.job_task)  # stellt im finally den Hotspot wieder her
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await self.session.close()
+
+    # ---------- Zustand ----------
+    def _watch(self, b):
+        self.rt[b["id"]] = Runtime(b.get("pos"))
+        self.tasks[b["id"]] = asyncio.create_task(self._poll_loop(b))
+
+    def shelly(self, ip):
+        return Shelly(self.session, ip)
+
+    def get(self, bid):
+        for b in self.store.blinds:
+            if b["id"] == bid:
+                return b
+        raise KeyError("Rollladen nicht gefunden")
+
+    def clock_ok(self):
+        return self.s.clock_trusted or self.clock_set or os.path.exists(SYNC_FLAG)
+
+    def snapshot(self):
+        blinds = []
+        for b in self.store.blinds:
+            r = self.rt[b["id"]]
+            blinds.append({k: b[k] for k in ("id", "name", "ip", "mac", "up", "down")} | {
+                "pos": None if r.pos is None else round(r.pos), "state": r.state,
+                "online": r.online, "profile": r.profile, "calibrated": r.calibrated,
+                "error": r.error})
+        now = datetime.now()
+        return {"next": self.next_run(now), "sun": self.sun_info(now),
+                "today": [self._today(sc, now) for sc in self.store.schedules], "location": self.store.settings["location"],
+                "auto_update": self.store.settings["auto_update"], "update": self.update_info(), "net": self.net,
+                "password_changed": self.password_changed, "blinds": blinds, "schedules": self.store.schedules, "job": self.job,
+                "clock": {"now": time.time(), "text": datetime.now().strftime("%H:%M"),
+                          "date": datetime.now().strftime("%Y-%m-%d"), "ok": self.clock_ok()}}
+
+    def notify(self):
+        for ev in self.listeners:
+            ev.set()
+
+    async def _poll_loop(self, b):
+        r = self.rt[b["id"]]
+        while True:
+            before = (r.online, r.state, r.pos, r.profile, r.calibrated, r.error)
+            try:
+                async with r.lock:
+                    await self._poll(b, r)
+            except ShellyError as e:
+                r.online, r.state, r.moved_at, r.error = False, "stopped", None, str(e)
+            except Exception as e:  # ein Geraet darf die Ueberwachung nie beenden
+                r.error = f"Unerwartete Antwort: {e}"
+                print(f"{b['name']} ({b['ip']}): {e!r}", flush=True)
+            if before != (r.online, r.state, r.pos, r.profile, r.calibrated, r.error):
+                self.notify()
+            await asyncio.sleep(5 if r.online is False else 0.7 if r.state in ("opening", "closing") else 2)
+
+    async def _poll(self, b, r):
+        sh = self.shelly(b["ip"])
+        if not r.online or r.profile != "cover":
+            d = await sh.info()
+            if b["mac"] and d["mac"] != b["mac"]:
+                raise ShellyError("Unter dieser IP antwortet ein anderer Shelly")
+            r.profile = d.get("profile")
+            if not b["mac"]:
+                b["mac"] = d["mac"]
+                self.store.save()
+            if r.profile != "cover":
+                r.online, r.state, r.error = True, "stopped", ""
+                return
+        try:
+            st = await sh.rpc("Cover.GetStatus", {"id": 0})
+        except ShellyError:
+            r.profile = None  # Profil beim naechsten Mal neu pruefen
+            raise
+        r.online, r.error = True, ""
+        self._apply(b, r, st)
+        if b.get("sync"):  # Fahrzeiten noch nicht ans Geraet uebertragen
+            if not r.calibrated:
+                await sh.set_times(b["up"], b["down"])
+            b["sync"] = False
+            self.store.save()
+
+    def _apply(self, b, r, st):
+        now = time.monotonic()
+        old, new = r.state, st.get("state", "stopped")
+        r.calibrated = bool(st.get("pos_control"))
+        if r.calibrated and st.get("current_pos") is not None:
+            r.pos = float(st["current_pos"])
+        else:
+            # Nicht kalibriert: Position aus der Fahrzeit schaetzen
+            if old in ("opening", "closing") and r.moved_at is not None:
+                until = min(now, r.stop_at) if r.stop_at else now
+                pct = max(0, until - r.moved_at) * 100 / (b["up"] if old == "opening" else b["down"])
+                if r.pos is None:
+                    # Start unbekannt: Position steht erst nach einer vollen Fahrt fest
+                    r.travel = r.travel + pct
+                    if r.travel >= 100:
+                        r.pos = 100.0 if old == "opening" else 0.0
+                else:
+                    r.pos = min(100.0, max(0.0, r.pos + (pct if old == "opening" else -pct)))
+            if new != old:
+                r.travel = 0
+                r.stop_at = None
+            if new == "open":
+                r.pos = 100.0
+            elif new == "closed":
+                r.pos = 0.0
+        r.moved_at = now if new in ("opening", "closing") else None
+        r.state = new
+        if new not in ("opening", "closing") and r.pos is not None and b.get("pos") != round(r.pos):
+            b["pos"] = round(r.pos)
+            self.store.save()
+
+    # ---------- Fahren ----------
+    async def _command(self, b, method, params=None):
+        r = self.rt[b["id"]]
+        async with r.lock:
+            if r.profile == "switch":
+                raise ShellyError("Muss zuerst auf Rollladen-Modus umgestellt werden")
+            sh = self.shelly(b["ip"])
+            await sh.rpc(method, {"id": 0} | (params or {}))
+            try:
+                self._apply(b, r, await sh.rpc("Cover.GetStatus", {"id": 0}))
+                secs = (params or {}).get("duration")
+                r.stop_at = time.monotonic() + secs if secs else None
+                r.online, r.error, r.profile = True, "", "cover"
+            except ShellyError:
+                pass  # Befehl ist angekommen, der Zustand folgt mit der naechsten Abfrage
+        self.notify()
+
+    async def move(self, bid, action):
+        if action not in ACTIONS:
+            raise ValueError("Unbekannter Befehl")
+        await self._command(self.get(bid), f"Cover.{action.capitalize()}")
+
+    async def move_to(self, bid, pos):
+        pos = int(pos)
+        if not 0 <= pos <= 100:
+            raise ValueError("Position muss zwischen 0 und 100 liegen")
+        b = self.get(bid)
+        r = self.rt[bid]
+        if pos in (0, 100):
+            return await self.move(bid, "open" if pos else "close")
+        if r.calibrated:
+            return await self._command(b, "Cover.GoToPosition", {"pos": pos})
+        if r.state in ("opening", "closing"):
+            await self.move(bid, "stop")
+        if r.pos is None:
+            raise ValueError("Position noch unbekannt – bitte einmal ganz öffnen oder schließen")
+        diff = pos - r.pos
+        secs = abs(diff) / 100 * (b["up"] if diff > 0 else b["down"])
+        if secs < 0.3:
+            return
+        await self._command(b, "Cover.Open" if diff > 0 else "Cover.Close", {"duration": round(secs, 1)})
+
+    async def for_many(self, ids, func, *args):
+        """Alle gleichzeitig; ein ausgefallenes Geraet haelt die anderen nicht auf."""
+        res = await asyncio.gather(*(func(i, *args) for i in ids), return_exceptions=True)
+        failed = []
+        for i, e in zip(ids, res):
+            if isinstance(e, Exception):
+                try:
+                    failed.append(f"{self.get(i)['name']}: {e}")
+                except KeyError:
+                    pass
+        return failed
+
+    # ---------- Verwalten ----------
+    def add(self, name, ip, up=None, down=None, mac=""):
+        ip = self.s.check_ip(ip)
+        for b in self.store.blinds:
+            if b["ip"] == ip or (mac and b["mac"] == mac):
+                raise ValueError(f"{ip} ist bereits als „{b['name']}“ angelegt")
+        b = new_blind(name or f"Rollladen {ip.split('.')[-1]}", ip, up, down, mac)
+        self.store.blinds.append(b)
+        self.store.save()
+        self._watch(b)
+        self.notify()
+        return b
+
+    async def edit(self, bid, data):
+        b = self.get(bid)
+        if "name" in data:
+            name = str(data["name"]).strip()[:40]
+            if not name:
+                raise ValueError("Der Name darf nicht leer sein")
+            b["name"] = name
+        up, down = clean_time(data.get("up"), b["up"]), clean_time(data.get("down"), b["down"])
+        changed = (up, down) != (b["up"], b["down"])
+        b["up"], b["down"] = up, down
+        b["sync"] = b.get("sync") or changed  # die naechste Abfrage uebertraegt sie
+        self.store.save()
+        self.notify()
+
+    async def set_times(self, ids, up, down):
+        """Dieselben Fahrzeiten fuer mehrere Rolllaeden."""
+        blinds = [self.get(i) for i in ids]
+        if not blinds:
+            raise ValueError("Bitte mindestens einen Rollladen wählen")
+        up, down = clean_time(up, None), clean_time(down, None)
+        if not up or not down:
+            raise ValueError("Bitte beide Fahrzeiten angeben")
+        for b in blinds:
+            await self.edit(b["id"], {"up": up, "down": down})
+
+    async def remove(self, bid):
+        b = self.get(bid)
+        self.store.blinds.remove(b)
+        for s in self.store.schedules:
+            if bid in s["blinds"]:
+                s["blinds"].remove(bid)
+        # Zeitplaene, die nur diesen Rollladen hatten, duerfen nicht zu "alle" werden
+        self.store.schedules = [s for s in self.store.schedules if s["all"] or s["blinds"]]
+        self.store.save()
+        t = self.tasks.pop(bid)
+        t.cancel()
+        await asyncio.gather(t, return_exceptions=True)
+        self.rt.pop(bid)
+        self.notify()
+
+    async def invert(self, bid):
+        b = self.get(bid)
+        sh = self.shelly(b["ip"])
+        cfg = await sh.rpc("Cover.GetConfig", {"id": 0})
+        await sh.rpc("Cover.Stop", {"id": 0})
+        res = await sh.rpc("Cover.SetConfig", {"id": 0, "config": {
+            "invert_directions": not cfg.get("invert_directions", False)}})
+        if res.get("restart_required"):
+            await sh.rpc("Shelly.Reboot")
+        self.rt[bid].pos = b["pos"] = None
+        self.store.save()
+        self.notify()
+
+    def import_list(self, data):
+        added, skipped = 0, []
+        for it in parse_import(data):
+            try:
+                self.add(it["name"], it["ip"], it["up"], it["down"], it["mac"])
+                added += 1
+            except ValueError as e:
+                skipped.append(str(e))
+        return {"added": added, "skipped": skipped}
+
+    # ---------- Einrichtung (immer nur ein Vorgang gleichzeitig) ----------
+    def start_job(self, kind, coro_func, *args):
+        if self.job["running"]:
+            raise ValueError("Es läuft bereits ein Vorgang")
+        self.job = {"running": True, "kind": kind, "text": "", "error": "", "results": []}
+        self.job_task = asyncio.create_task(self._run_job(coro_func, *args))
+        self.notify()
+
+    async def _run_job(self, coro_func, *args):
+        try:
+            await coro_func(*args)
+        except (ShellyError, WifiError, ValueError, KeyError) as e:
+            self.job["error"] = str(e.args[0]) if e.args else "Fehler"
+        except Exception as e:
+            print(f"Einrichtung: {e!r}", flush=True)
+            self.job["error"] = f"Unerwarteter Fehler: {e}"
+        finally:
+            self.job["running"] = False
+            self.notify()
+
+    def say(self, text):
+        self.job["text"] = text
+        self.notify()
+
+    async def job_scan(self):
+        self.say("Suche Shellys im Netz …")
+        known = {b["ip"] for b in self.store.blinds}
+        gate = asyncio.Semaphore(60)
+
+        async def probe(ip):
+            async with gate:
+                try:
+                    d = await self.shelly(ip).info(timeout=2.5)
+                except ShellyError:
+                    return
+            self.job["results"].append({
+                "ip": ip, "mac": d["mac"], "model": d.get("app", ""), "profile": d.get("profile"),
+                "name": d.get("name") or "", "known": ip in known})
+            self.job["results"].sort(key=lambda x: tuple(map(int, x["ip"].split("."))))
+            self.notify()
+
+        ips = [str(h) for n in self.s.scan_nets for h in n.hosts() if str(h) != self.s.hotspot_ip]
+        await asyncio.gather(*(probe(ip) for ip in ips))
+        n = len(self.job["results"])
+        self.say(f"{n} Shelly{'s' if n != 1 else ''} gefunden")
+
+    @staticmethod
+    def _legacy():
+        with open(LEGACY, encoding="utf-8") as f:
+            return parse_import(json.load(f))
+
+    async def job_legacy(self):
+        """Adressen aus frueheren BlindControl-Staenden pruefen, nur antwortende uebernehmen."""
+        items = self._legacy()
+        self.say(f"Prüfe {len(items)} frühere Adressen …")
+        known = {b["ip"] for b in self.store.blinds}
+        items = [i for i in items if i["ip"] not in known]
+
+        async def probe(it):
+            try:
+                return await self.shelly(self.s.check_ip(it["ip"])).info()
+            except (ShellyError, ValueError):
+                return None
+
+        added = 0
+        for it, d in zip(items, await asyncio.gather(*(probe(i) for i in items))):
+            if d:
+                try:
+                    self.add(it["name"], it["ip"], it["up"], it["down"], d["mac"])
+                    added += 1
+                except ValueError:
+                    pass  # dasselbe Geraet unter zweiter Adresse
+        self.say(f"{added} frühere{'r' if added == 1 else ''} Shelly{'s' if added != 1 else ''} übernommen"
+                 if added else "Unter den früheren Adressen antwortet kein weiterer Shelly")
+
+    async def job_wifi_scan(self):
+        self.say("Suche neue Shellys (WLAN der vorhandenen ist kurz unterbrochen) …")
+        self.job["results"] = await self.wifi.scan()
+        n = len(self.job["results"])
+        self.say(f"{n} neue{'r' if n == 1 else ''} Shelly{'s' if n != 1 else ''} gefunden" if n else
+                 "Keine neuen Shellys gefunden. Ist das Gerät im Auslieferungszustand und in Reichweite?")
+
+    async def _free_ip(self):
+        """Freie feste Adresse .2 bis .199: nicht angelegt, nicht benutzt und frueher nie vergeben."""
+        used = {b["ip"] for b in self.store.blinds} | {self.s.hotspot_ip} | {i["ip"] for i in self._legacy()}
+        for h in self.s.shelly_net.hosts():
+            ip = str(h)
+            if ip in used or int(ip.split(".")[-1]) > 199:
+                continue
+            try:
+                await self.shelly(ip).info(timeout=1.5)
+            except ShellyError:
+                return ip
+        raise ValueError("Keine freie IP-Adresse mehr")
+
+    async def job_onboard(self, ssid, password, name, up, down):
+        if not self.s.hotspot_password:
+            raise ValueError("Das Hotspot-Passwort ist nicht bekannt")
+        self.say("Suche freie Adresse …")
+        ip = await self._free_ip()
+        found = {}
+
+        async def configure(ap_ip):
+            sh = self.shelly(ap_ip)
+            self.say("Verbunden, übertrage WLAN-Daten …")
+            found.update(await sh.wait_ready(20))
+            await sh.rpc("WiFi.SetConfig", {"config": {"sta": {
+                "ssid": self.s.hotspot_ssid, "pass": self.s.hotspot_password, "enable": True,
+                "ipv4mode": "static", "ip": ip, "netmask": "255.255.255.0",
+                "gw": self.s.hotspot_ip, "nameserver": self.s.hotspot_ip}}}, timeout=10)
+
+        self.say(f"Verbinde mit {ssid} …")
+        await self.wifi.with_shelly_ap(ssid, password, configure)
+        self.say("Warte, bis sich der Shelly am Hotspot anmeldet …")
+        sh = self.shelly(ip)
+        d = await sh.wait_ready(90)
+        if found.get("mac") and d["mac"] != found["mac"]:
+            raise ShellyError("Unter der neuen Adresse antwortet ein anderer Shelly")
+        self.say("Stelle auf Rollladen-Modus um …")
+        await sh.make_cover(clean_time(up), clean_time(down))
+        self.add(name, ip, up, down, d["mac"])
+        self.say("Fertig eingerichtet")
+
+    async def job_password(self, new):
+        """Erst alle Shellys, dann der Hotspot. Kommt einer nicht wieder, geht alles zurueck."""
+        old = self.s.hotspot_password
+        self.say("Suche alle Shellys am Hotspot …")
+        gate = asyncio.Semaphore(60)
+
+        async def probe(ip):
+            async with gate:
+                try:
+                    return ip, (await self.shelly(ip).info(timeout=3))["mac"]
+                except ShellyError:
+                    return None
+
+        ips = [str(h) for h in self.s.shelly_net.hosts() if str(h) != self.s.hotspot_ip]
+        devices = dict(filter(None, await asyncio.gather(*(probe(i) for i in ips))))
+        names = {b["ip"]: b["name"] for b in self.store.blinds}
+        missing = [n for ip, n in names.items() if ip in ips and ip not in devices]
+        if missing:
+            raise ValueError("Nichts geändert. Nicht erreichbar: " + ", ".join(missing) +
+                             ". Bitte einschalten oder zuerst löschen.")
+
+        async def back(ip, seconds):
+            d = await self.shelly(ip).wait_ready(seconds)
+            if d["mac"] != devices[ip]:
+                raise ShellyError("Anderer Shelly unter dieser Adresse")
+
+        async def rollback(reason):
+            self.say("Stelle das bisherige Passwort wieder her …")
+            for ip in devices:  # wer schon erreichbar ist, bekommt das alte sofort zurueck
+                try:
+                    await self.shelly(ip).set_wifi(old, fallback=new)
+                except ShellyError:
+                    pass
+            await self.wifi.set_password(old)
+            res = await asyncio.gather(*(back(ip, 150) for ip in devices), return_exceptions=True)
+            lost = [names.get(ip, ip) for ip, r in zip(devices, res) if isinstance(r, Exception)]
+            for ip, r in zip(devices, res):
+                if not isinstance(r, Exception):
+                    try:
+                        await self.shelly(ip).set_wifi(old)
+                    except ShellyError:
+                        pass
+            text = f"Passwort nicht geändert ({reason}). Das bisherige gilt weiter."
+            raise ValueError(text + (" Noch nicht zurück: " + ", ".join(lost) if lost else ""))
+
+        try:
+            for i, ip in enumerate(devices, 1):
+                self.say(f"Übertrage neues Passwort ({i}/{len(devices)}) …")
+                try:
+                    await self.shelly(ip).set_wifi(new, fallback=old)
+                except ShellyError as e:
+                    await rollback(f"{names.get(ip, ip)}: {e}")
+            self.say("Starte den Hotspot mit dem neuen Passwort …")
+            try:
+                await self.wifi.set_password(new)
+            except WifiError as e:
+                await rollback(str(e))
+            self.say("Warte, bis alle Shellys wieder da sind …")
+            res = await asyncio.gather(*(back(ip, 150) for ip in devices), return_exceptions=True)
+            lost = [names.get(ip, ip) for ip, r in zip(devices, res) if isinstance(r, Exception)]
+            if lost:
+                await rollback("nicht wieder verbunden: " + ", ".join(lost))
+        except asyncio.CancelledError:
+            await self.wifi.set_password(old)  # Abbruch: die Shellys kennen noch beide Passwoerter
+            raise
+        self.store.save_hotspot(new)
+        self.s.hotspot_password, self.password_changed = new, True
+        left = []
+        for ip in devices:  # altes Passwort auch aus den Shellys entfernen
+            try:
+                await self.shelly(ip).set_wifi(new)
+            except ShellyError:
+                left.append(names.get(ip, ip))
+        self.say(f"Passwort geändert, {len(devices)} Shelly{'s' if len(devices) != 1 else ''} übernommen" +
+                 (". Altes Passwort noch als Reserve gespeichert bei: " + ", ".join(left) if left else ""))
+
+    async def job_prepare(self, ids):
+        errors = []
+        for i, bid in enumerate(ids, 1):
+            b = self.get(bid)
+            self.say(f"Stelle „{b['name']}“ um ({i}/{len(ids)}) …")
+            r = self.rt[bid]
+            try:
+                async with r.lock:
+                    await self.shelly(b["ip"]).make_cover(b["up"], b["down"])
+                    r.profile = "cover"
+            except ShellyError as e:
+                errors.append(f"{b['name']}: {e}")
+        self.job["error"] = "; ".join(errors)
+        self.say(f"{len(ids) - len(errors)} von {len(ids)} umgestellt")
+
+    async def job_calibrate(self, bid):
+        b = self.get(bid)
+        sh = self.shelly(b["ip"])
+        self.say(f"„{b['name']}“ fährt zum Einmessen auf und zu …")
+        await sh.rpc("Cover.Calibrate", {"id": 0})
+        end = time.monotonic() + 400
+        await asyncio.sleep(3)
+        while time.monotonic() < end:
+            try:
+                st = await sh.rpc("Cover.GetStatus", {"id": 0})
+            except ShellyError:
+                await asyncio.sleep(2)
+                continue
+            if st.get("state") != "calibrating":
+                if not st.get("pos_control"):
+                    raise ShellyError("Einmessen fehlgeschlagen: " +
+                                      (", ".join(st.get("errors", [])) or "Endlagen nicht erkannt"))
+                self._apply(b, self.rt[bid], st)
+                return self.say("Eingemessen, die Position ist jetzt genau")
+            await asyncio.sleep(1)
+        raise ShellyError("Einmessen dauert zu lange")
+
+    # ---------- Zeitplaene ----------
+    def set_schedules(self, items):
+        if not isinstance(items, list):
+            raise ValueError("Ungültige Zeitpläne")
+        out = []
+        ids = {b["id"] for b in self.store.blinds}
+        for it in items:
+            when = it.get("when", "time")
+            days = sorted({int(d) for d in it.get("days", []) if 0 <= int(d) <= 6})
+            blinds = [i for i in it.get("blinds", []) if i in ids]
+            everyone = bool(it.get("all"))
+            t, limit, offset = str(it.get("time") or ""), it.get("limit") or None, int(it.get("offset") or 0)
+            if when not in ("time", "sunrise", "sunset"):
+                raise ValueError("Unbekannter Auslöser")
+            if when == "time":
+                limit, offset = None, 0
+                if not re.fullmatch(CLOCK, t):
+                    raise ValueError("Bitte eine Uhrzeit angeben")
+            elif not self.store.settings["location"]:
+                raise ValueError("Bitte zuerst unter Einstellungen den Standort wählen")
+            elif not -180 <= offset <= 180 or (limit and not re.fullmatch(CLOCK, str(limit))):
+                raise ValueError("Ungültige Zeitangabe")
+            if not days:
+                raise ValueError("Bitte mindestens einen Tag wählen")
+            if not everyone and not blinds:
+                raise ValueError("Bitte mindestens einen Rollladen wählen")
+            pos = int(it.get("pos", 0))
+            if not 0 <= pos <= 100:
+                raise ValueError("Ungültige Position")
+            out.append({"when": when, "time": t if when == "time" else "", "offset": offset, "limit": limit,
+                        "days": days, "all": everyone, "blinds": [] if everyone else blinds,
+                        "pos": pos, "on": bool(it.get("on", True))})
+        order = {"sunrise": "06:00", "sunset": "18:00"}
+        self.store.schedules = sorted(out, key=lambda s: s["time"] or order[s["when"]])
+        self.store.save()
+        self.notify()
+
+    def set_clock(self, epoch):
+        epoch = float(epoch)
+        if not 1.7e9 < epoch < 4.1e9:
+            raise ValueError("Ungültige Uhrzeit")
+        if not self.s.sim:
+            try:
+                time.clock_settime(time.CLOCK_REALTIME, epoch)
+            except PermissionError:
+                raise ValueError("Uhr darf hier nicht gestellt werden")
+        self.clock_set = True
+        self.last_check = None
+        self.notify()
+
+    def fires_at(self, sch, day):
+        """Zeitpunkt eines Zeitplans an einem Tag oder None."""
+        if not sch["on"] or day.weekday() not in sch["days"]:
+            return None
+        midnight = datetime(day.year, day.month, day.day)
+
+        def clock(text):
+            return midnight.replace(hour=int(text[:2]), minute=int(text[3:]))
+        when = sch.get("when", "time")
+        if when == "time":
+            return clock(sch["time"])
+        loc = self.store.settings["location"]
+        if not loc:
+            return None
+        t = sun_times(midnight.date(), loc["lat"], loc["lon"])[when == "sunset"]
+        if t is None:
+            return None
+        t = (t + timedelta(minutes=sch["offset"])).replace(second=0, microsecond=0)
+        if sch.get("limit"):  # Aufgang: frühestens, Untergang: spätestens
+            t = (max if when == "sunrise" else min)(t, clock(sch["limit"]))
+        return t
+
+    def _today(self, sch, now):
+        t = self.fires_at(sch | {"on": True, "days": range(7)}, now)
+        return t.strftime("%H:%M") if t else ""
+
+    def next_run(self, now):
+        best = None
+        for add in range(8):
+            for sch in self.store.schedules:
+                t = self.fires_at(sch, now + timedelta(days=add))
+                if t and t > now and (best is None or t < best[0]):
+                    best = (t, sch)
+            if best:
+                names = {b["id"]: b["name"] for b in self.store.blinds}
+                return {"time": best[0].strftime("%H:%M"), "day": best[0].strftime("%Y-%m-%d"), "in_days": add,
+                        "pos": best[1]["pos"], "who": "alle" if best[1]["all"] else
+                        ", ".join(names.get(i, "?") for i in best[1]["blinds"])}
+        return None
+
+    def sun_info(self, now):
+        loc = self.store.settings["location"] or {"lat": 48.21, "lon": 16.37}  # nur fuer die Darstellung
+        rise, down = sun_times(now.date(), loc["lat"], loc["lon"])
+        if not rise:
+            return {"rise": "", "set": "", "sky": "day" if 3 < now.month < 10 else "night"}
+        edge = timedelta(minutes=40)
+        sky = ("dawn" if abs(now - rise) < edge else "dusk" if abs(now - down) < edge
+               else "day" if rise < now < down else "night")
+        return {"rise": rise.strftime("%H:%M"), "set": down.strftime("%H:%M"), "sky": sky}
+
+    def set_location(self, d):
+        name = str(d.get("name") or "").strip()[:60]
+        if name in PLACES:
+            lat, lon = PLACES[name]
+        else:
+            lat, lon = float(d["lat"]), float(d["lon"])
+            name = name or "Eigener Standort"
+        if not (-66 <= lat <= 66 and -180 <= lon <= 180):
+            raise ValueError("Ungültige Koordinaten")
+        self.store.settings["location"] = {"name": name, "lat": lat, "lon": lon}
+        self.store.save()
+        self.notify()
+
+    def set_auto_update(self, on):
+        self.store.settings["auto_update"] = bool(on)
+        self.store.save()
+        self.notify()
+
+    def update_info(self):
+        try:
+            with open(self.s.update_state, encoding="utf-8") as f:
+                d = json.load(f)
+            return {k: d.get(k) for k in ("check", "checked", "last", "when", "online")}
+        except (OSError, ValueError, AttributeError):
+            return {}
+
+    async def run_due(self, now):
+        """Fuehrt alles aus, was seit der letzten Pruefung faellig wurde (auch nach kurzem Neustart)."""
+        last = self.last_check
+        if last is None or not timedelta(0) <= now - last <= timedelta(minutes=10):
+            last = now - timedelta(minutes=2)  # Start oder Zeitsprung
+        self.last_check = now
+        due = [(t, s) for s in self.store.schedules
+               for t in [self.fires_at(s, now), self.fires_at(s, last) if last.date() != now.date() else None]
+               if t and last < t <= now]
+        for t, s in sorted(due, key=lambda x: x[0]):
+            ids = [b["id"] for b in self.store.blinds] if s["all"] else list(s["blinds"])
+            for f in await self.for_many(ids, self.move_to, s["pos"]):
+                print(f"Zeitplan {t:%H:%M}: {f}", flush=True)
+
+    # ---------- Internet ----------
+    async def refresh_net(self):
+        try:
+            net = await self.wifi.internet()
+        except WifiError:
+            net = {"lan": False, "stick": False, "wlan": False}
+        try:
+            with open(self.store.internet_path, encoding="utf-8") as f:
+                net["ssid"] = json.load(f)["ssid"]
+        except (OSError, ValueError, KeyError):
+            net["ssid"] = ""
+        if net != self.net:
+            self.net = net
+            self.notify()
+
+    async def _net_loop(self):
+        while True:
+            try:
+                if not self.job["running"]:
+                    await self.refresh_net()
+            except Exception as e:
+                print(f"Netzwerk: {e!r}", flush=True)
+            await asyncio.sleep(30)
+
+    async def job_internet_scan(self):
+        self.say("Suche WLANs …")
+        self.job["results"] = await self.wifi.internet_scan()
+        self.say("" if self.job["results"] else "Keine WLANs gefunden")
+
+    async def job_internet_connect(self, ssid, password):
+        self.say(f"Verbinde mit {ssid} …")
+        try:
+            await self.wifi.internet_connect(ssid, password)
+            self.store.save_internet(ssid, password)
+        except WifiError:
+            self.store.forget_internet()
+            raise
+        finally:
+            await self.refresh_net()
+        self.say(f"Mit {ssid} verbunden")
+
+    async def forget_internet(self):
+        await self.wifi.internet_forget()
+        self.store.forget_internet()
+        await self.refresh_net()
+
+    async def _schedule_loop(self):
+        while True:
+            try:
+                if self.clock_ok():
+                    await self.run_due(datetime.now())
+            except Exception as e:
+                print(f"Zeitplan: {e!r}", flush=True)
+            self.notify()  # haelt die Uhr in der Anzeige aktuell
+            await asyncio.sleep(5)

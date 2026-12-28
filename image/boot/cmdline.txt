@@ -1,0 +1,1 @@
+console=tty3 root=LABEL=bc-stick rootfstype=ext4 rootwait fsck.repair=yes net.ifnames=0 quiet loglevel=0 logo.nologo systemd.show_status=false rd.systemd.show_status=false rd.udev.log_level=0 vt.global_cursor_default=0

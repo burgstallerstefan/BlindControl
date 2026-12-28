@@ -1,0 +1,12 @@
+#!/bin/sh
+# Kopiert Kernel, initrd, Geraetebaeume und Pi-Firmware auf die Boot-Partition.
+set -e
+v=$1; b=/boot/firmware
+[ -n "$v" ] && [ -d "$b" ] || exit 0
+cp "/boot/vmlinuz-$v" $b/vmlinuz
+cp "/boot/initrd.img-$v" $b/initrd.img
+d=/lib/firmware/$v/device-tree
+cp $d/broadcom/bcm27*.dtb $b/
+mkdir -p $b/overlays
+cp -r $d/overlays/. $b/overlays/
+cp /usr/lib/linux-firmware-raspi/* $b/

@@ -1,0 +1,12 @@
+[Unit]
+Description=BlindControl Update
+After=blindcontrol.service network.target
+ConditionPathExists=/run/blindcontrol/rolle-server
+
+[Service]
+Type=oneshot
+StateDirectory=blindcontrol-update
+ExecStart=/usr/bin/python3 -u /usr/local/lib/blindcontrol/update.py
+ProtectHome=yes
+PrivateTmp=yes
+Nice=10

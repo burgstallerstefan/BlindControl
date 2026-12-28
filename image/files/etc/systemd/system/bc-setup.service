@@ -1,0 +1,16 @@
+[Unit]
+Description=BlindControl: Einstellungen anwenden
+RequiresMountsFor=/boot/firmware
+DefaultDependencies=no
+After=local-fs.target
+Before=NetworkManager.service avahi-daemon.service network-pre.target shutdown.target
+Wants=network-pre.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/python3 /usr/local/lib/blindcontrol/setup.py
+
+[Install]
+WantedBy=multi-user.target

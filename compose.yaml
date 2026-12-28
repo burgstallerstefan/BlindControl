@@ -1,0 +1,13 @@
+# Test am PC mit simulierten Shellys: docker compose up --build, dann http://localhost:8080
+services:
+  blindcontrol:
+    build: .
+    environment:
+      BC_SIM: "1"
+      BC_PORT: "8080"
+    ports:
+      - "8080:8080"
+    volumes:
+      - data:/data
+volumes:
+  data:

@@ -1,0 +1,39 @@
+"""Einstellungen aus Umgebungsvariablen (im Image aus blindcontrol.txt erzeugt)."""
+import ipaddress
+import os
+
+
+class Settings:
+    def __init__(self, env=os.environ):
+        self.host = env.get("BC_HOST", "0.0.0.0")
+        self.port = int(env.get("BC_PORT", "80"))
+        self.data_dir = env.get("BC_DATA", "/var/lib/blindcontrol")
+        self.import_file = env.get("BC_IMPORT", "")
+        self.sim = env.get("BC_SIM", "") == "1"
+        self.wifi_iface = env.get("BC_WIFI_IFACE", "shelly0")
+        self.internet_iface = env.get("BC_INTERNET_IFACE", "internet0")
+        self.update_state = env.get("BC_UPDATE_STATE", "/var/lib/blindcontrol-update/status.json")
+        self.hotspot_con = env.get("BC_HOTSPOT_CON", "blindcontrol-hotspot")
+        self.hotspot_ssid = env.get("BC_HOTSPOT_SSID", "ShellyAP")
+        self.hotspot_password = ""  # steht nur auf dem Geraet, siehe Store.load_hotspot
+        self.hotspot_ip = env.get("BC_HOTSPOT_IP", "192.168.8.1")
+        self.clock_trusted = env.get("BC_CLOCK_TRUSTED", "") == "1"
+        nets = env.get("BC_SCAN_NETS", "192.168.8.0/24,192.168.10.0/24")
+        if self.sim:
+            self.hotspot_ip = "127.0.8.1"
+            nets = "127.0.8.0/24"
+            self.clock_trusted = True
+            self.hotspot_password = "simulation"
+        self.scan_nets = [ipaddress.ip_network(n.strip(), strict=False)
+                          for n in nets.split(",") if n.strip()]
+        self.shelly_net = ipaddress.ip_network(self.hotspot_ip + "/24", strict=False)
+
+    def check_ip(self, ip):
+        """Nur Geraete in den bekannten Netzen ansprechen."""
+        try:
+            addr = ipaddress.IPv4Address(str(ip).strip())
+        except ValueError:
+            raise ValueError(f"Ungültige IP-Adresse: {ip}")
+        if not any(addr in n for n in [*self.scan_nets, self.shelly_net]):
+            raise ValueError(f"{addr} liegt in keinem bekannten Shelly-Netz")
+        return str(addr)

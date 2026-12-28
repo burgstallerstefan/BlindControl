@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="de" data-sky="day">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#e6edf1">
+<title>Rollläden</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect width='24' height='24' rx='6' fill='%230a5c8f'/><path d='M6 7h12M6 11h12M6 15h12' stroke='white' stroke-width='2' stroke-linecap='round'/></svg>">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<nav aria-label="Bereiche">
+  <button data-view="home" class="on"><svg><use href="#i-blind"/></svg><span>Rollläden</span></button>
+  <button data-view="plans"><svg><use href="#i-clock"/></svg><span>Zeitpläne</span></button>
+  <button data-view="setup"><svg><use href="#i-gear"/></svg><span>Einstellungen</span></button>
+</nav>
+<div id="page">
+  <div id="offline" hidden>Keine Verbindung zum Main-Pi. Neuer Versuch läuft …</div>
+  <main>
+    <section id="home">
+      <div class="sky">
+        <div class="now"><span id="time">--:--</span><span id="date"></span></div>
+        <div class="next"><b id="next"></b><span id="summary"></span></div>
+        <div class="all" id="all">
+          <span>Alle</span>
+          <button data-all="open" aria-label="Alle hoch"><svg><use href="#i-up"/></svg></button>
+          <button data-all="stop" aria-label="Alle stoppen"><svg><use href="#i-stop"/></svg></button>
+          <button data-all="close" aria-label="Alle runter"><svg><use href="#i-down"/></svg></button>
+        </div>
+      </div>
+      <div id="cards"></div>
+      <div id="empty" hidden>
+        <h2>Noch keine Rollläden</h2>
+        <p>Suche die Shellys im Netz oder richte neue ein.</p>
+        <button class="primary" id="empty-add">Rollladen hinzufügen</button>
+      </div>
+    </section>
+
+    <section id="plans" hidden>
+      <div class="head"><h1>Zeitpläne</h1><button class="primary" id="plan-new">Neuer Zeitplan</button></div>
+      <div id="clock-warn" class="note warn" hidden>
+        <span>Die Uhrzeit ist seit dem Start nicht bestätigt. Zeitpläne pausieren so lange.</span>
+        <button id="clock-set">Uhr stellen</button>
+      </div>
+      <div id="day" class="day" hidden></div>
+      <div id="plan-list" class="list"></div>
+    </section>
+
+    <section id="setup" hidden>
+      <div class="head"><h1>Einstellungen</h1></div>
+      <div id="job" class="note" hidden><span class="spin"></span><span id="job-text"></span></div>
+      <div id="prepare" class="note warn" hidden><span id="prepare-text"></span><button id="do-prepare">Alle umstellen</button></div>
+      <div id="pass-warn" class="note warn" hidden><span>Der Hotspot verwendet noch das vorgegebene Passwort. Bitte ändern, sobald alle Shellys verbunden sind.</span></div>
+      <div id="results" class="list"></div>
+
+      <div class="group-head"><h2>Rollläden</h2><button id="do-add">Hinzufügen</button></div>
+      <div id="manage" class="group"></div>
+
+      <h2>System</h2>
+      <div class="group">
+        <button class="item" id="do-place"><span><b>Standort</b><small id="place-text"></small></span><svg><use href="#i-next"/></svg></button>
+        <button class="item" id="do-net"><span><b>Internet</b><small id="net-text"></small></span><svg><use href="#i-next"/></svg></button>
+        <button class="item" id="do-auto" role="switch"><span><b>Automatische Updates</b><small id="update-text"></small></span><i class="switch"></i></button>
+        <button class="item" id="do-pass"><span><b>Hotspot-Passwort</b><small>Ändert es auch auf allen Shellys</small></span><svg><use href="#i-next"/></svg></button>
+      </div>
+
+      <div class="no-kiosk">
+        <h2>Sicherung</h2>
+        <div class="group">
+          <a class="item" href="/api/export" download="blindcontrol.json"><span><b>Einstellungen speichern</b><small>Rollläden und Zeitpläne als JSON-Datei</small></span><svg><use href="#i-next"/></svg></a>
+          <button class="item" id="do-import"><span><b>Einstellungen laden</b><small>Auch die alte Config.json</small></span><svg><use href="#i-next"/></svg></button>
+        </div>
+        <input type="file" id="file" accept=".json,application/json" hidden>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="toast" role="status"></div>
+<dialog id="dlg"><form method="dialog"></form></dialog>
+<div id="kbd" hidden></div>
+
+<svg hidden>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M5 15l7-7 7 7"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M5 9l7 7 7-7"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor"/></symbol>
+  <symbol id="i-blind" viewBox="0 0 24 24"><rect x="4" y="3.5" width="16" height="17" rx="2"/><path d="M4 8h16M4 12.5h16"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5.2l3.4 2"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h9M18 7h2M4 17h2M11 17h9"/><circle cx="15.5" cy="7" r="2.4"/><circle cx="8.5" cy="17" r="2.4"/></symbol>
+  <symbol id="i-rise" viewBox="0 0 24 24"><path d="M3 19h18M6.5 15a5.5 5.5 0 0 1 11 0M12 3v4M9.5 5L12 2.8 14.5 5"/></symbol>
+  <symbol id="i-set" viewBox="0 0 24 24"><path d="M3 19h18M6.5 15a5.5 5.5 0 0 1 11 0M12 3v4M9.5 4.8L12 7l2.5-2.2"/></symbol>
+</svg>
+<script src="/static/app.js"></script>
+</body>
+</html>
