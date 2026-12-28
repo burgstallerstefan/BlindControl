@@ -174,10 +174,25 @@ $("#photo-file").onchange = async e => {
 document.querySelectorAll("[data-all]").forEach(b => b.onclick = () => api("POST", "all/" + b.dataset.all, {}));
 
 /* ---------- Stoerungen ---------- */
+const pis = () => [["Main-Pi", S.system.main], ["Repeater", S.repeater ? S.system.repeater : null]].filter(p => p[1]);
+const since = s => s < 3600 ? `${Math.floor(s / 60)} min` : s < 172800 ? s < 7200 ? "1 Stunde" : `${Math.floor(s / 3600)} Stunden` : `${Math.floor(s / 86400)} Tage`;
+function renderPis() {
+  if (!changed("pis", [S.system, S.repeater])) return;
+  const num = v => String(v).replace(".", ",");
+  $("#pis").replaceChildren(...pis().map(([name, i]) => el("div", { class: "item pi" }, el("span", {}, el("b", {}, name), i.model && el("small", {}, i.model),
+    el("dl", {}, ...[["Temperatur", i.temp != null && `${i.temp} °C`, i.hot], ["Strom", i.model && (i.low ? "Zu schwach" : "In Ordnung"), i.low], ["Version", i.version], ["Läuft seit", i.uptime != null && since(i.uptime)],
+      ["Speicher frei", i.free != null && `${num(i.free)} von ${num(i.total)} GB`], ["RAM belegt", i.mem != null && `${i.mem} %`], ["IP-Adresse", i.ip || S.net.ip]]
+      .filter(r => r[1]).map(([t, v, bad]) => el("div", bad ? { class: "bad" } : {}, el("dt", {}, t), el("dd", {}, v))))))),
+    ...(S.repeater ? S.system.repeater ? [] : ["Noch keine Werte erhalten"] : [S.repeater == null ? "Hat sich noch nie gemeldet" : "Nicht verbunden"]).map(t => el("div", { class: "item" }, el("span", {}, el("b", {}, "Repeater"), el("small", {}, t)))));
+}
 function alarms() {
   const list = S.blinds.filter(b => b.online === false || b.error).map(b => [b.name, b.online === false ? `${status(b)}. Hat der Shelly Strom? (${b.ip})` : b.error]);
   if (S.repeater === false) list.push(["Repeater", "Nicht verbunden. Ist er eingeschaltet, und steckt das LAN-Kabel?", el("button", { onclick: () => confirmBox("Repeater entfernen", "Nur sinnvoll, wenn es keinen zweiten Pi mehr gibt. Meldet er sich wieder, erscheint er von selbst.", "Entfernen", () => api("DELETE", "repeater")) }, "Entfernen")]);
   if (S.net.ssid && !S.net.wlan && !S.net.lan) list.push(["Internet", `${S.net.ssid} ist nicht erreichbar. Rollläden und Zeitpläne laufen trotzdem.`]);
+  for (const [name, i] of pis()) {
+    if (i.hot) list.push([name, `Zu heiß (${i.temp} °C). Für Luft sorgen, nicht in die Sonne oder ein geschlossenes Gehäuse.`]);
+    if (i.low) list.push([name, "Zu wenig Strom. Netzteil mit 5 V und 2,5 A und ein kurzes Kabel verwenden."]);
+  }
   if (!S.clock.ok) list.push(["Uhrzeit", "Nicht bestätigt, Zeitpläne pausieren."]);
   return list;
 }
@@ -186,7 +201,7 @@ function renderAlarm() {
   const list = alarms(), seenNow = S.blinds.filter(b => b.online).length, n = S.blinds.length;
   $("#alarm").hidden = !list.length;
   if (!list.length) openAlarm(false);
-  $("#alarm-text").textContent = list.length === 1 ? `${list[0][0]}: ${list[0][1].split(". ")[0].replace(/\.$/, "")}` : `${list.length} Störungen: ${list.map(a => a[0]).join(", ")}`;
+  $("#alarm-text").textContent = list.length === 1 ? `${list[0][0]}: ${list[0][1].split(". ")[0].replace(/\.$/, "")}` : `${list.length} Störungen: ${[...new Set(list.map(a => a[0]))].join(", ")}`;
   if (changed("alarm", list.map(a => a.slice(0, 2)))) $("#alarm-list").replaceChildren(...list.map(([t, d, b]) => el("div", { class: "item" }, el("span", {}, el("b", {}, t), el("small", {}, d)), b)));
   const line = (state, t, d) => el("div", { class: "item" }, el("i", { class: "dot " + state }), el("span", {}, el("b", {}, t), el("small", {}, d)));
   const net = S.net.lan || S.net.wlan;
@@ -271,7 +286,7 @@ function render() {
   $("#summary").textContent = [`${n} ${n === 1 ? "Rollladen" : "Rollläden"}`, mv && `${mv} in Bewegung`, off && `${off} nicht erreichbar`].filter(Boolean).join(", ");
   $("#empty").hidden = n > 0; $("#all").hidden = n === 0;
   $("#screen-text").textContent = S.screen.after ? `${MODES[S.screen.mode]}, nach ${S.screen.after} Min.` : "Aus";
-  renderAlarm(); drawLock(); renderPlans(); renderSetup();
+  renderAlarm(); renderPis(); drawLock(); renderPlans(); renderSetup();
 }
 /* Listen nur bei echter Aenderung neu bauen, sonst gehen Beruehrungen verloren */
 const seen = {};

@@ -46,7 +46,7 @@ def read_backup(path):
                 raise ValueError
             return {"blinds": blinds, "schedules": schedules, "settings": settings, "hotspot": hotspot, "photos": photos}
     except (zipfile.BadZipFile, KeyError, ValueError, TypeError, AttributeError, OSError):
-        raise ValueError("Das ist kein gültiges BlindControl-Backup") from None
+        raise ValueError("Das ist kein gültiges Arx-Backup") from None
 
 
 def restore_photos(path, names, photos):

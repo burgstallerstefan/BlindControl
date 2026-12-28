@@ -738,6 +738,53 @@ async def test_repeater_status(world):
     assert state() is None
 
 
+def test_sysinfo(tmp_path):
+    from blindcontrol.sysinfo import System, clean
+    def put(p, v):
+        (tmp_path / p).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / p).write_text(v)
+    s = System("2.0.1", str(tmp_path), str(tmp_path) + "/")
+    i = s.read()  # fehlende Dateien duerfen nie stoeren
+    assert i["temp"] is None and not i["hot"] and not i["low"] and i["uptime"] is None and i["free"] > 0
+    put("proc/uptime", "7265.12 100.0\n")
+    put("proc/meminfo", "MemTotal: 1000 kB\nMemFree: 1 kB\nMemAvailable: 600 kB\n")
+    put("proc/device-tree/model", "Raspberry Pi 3 Model B Rev 1.2\0")
+    put("sys/class/hwmon/hwmon1/name", "rpi_volt\n")
+    put("sys/class/hwmon/hwmon1/in0_lcrit_alarm", "0\n")
+    s.watch()
+    for raw, temp, hot in (("48312", 48, False), ("80000", 80, True), ("77000", 77, True), ("74000", 74, False), ("78000", 78, False)):
+        put("sys/class/thermal/thermal_zone0/temp", raw + "\n")
+        i = s.read()
+        assert (i["temp"], i["hot"]) == (temp, hot)
+    assert i["uptime"] == 7260 and i["mem"] == 40 and i["model"] == "Raspberry Pi 3 Model B Rev 1.2" and not i["low"]
+    put("sys/class/hwmon/hwmon1/in0_lcrit_alarm", "1\n")
+    s.watch()
+    put("sys/class/hwmon/hwmon1/in0_lcrit_alarm", "0\n")
+    s.watch()
+    assert s.read()["low"]  # bleibt kurz sichtbar
+    s.low_at -= 601
+    assert not s.read()["low"]
+    assert clean(i) == i
+    bad = clean({"temp": "<b>", "uptime": -1, "free": True, "mem": float("nan"), "model": 5, "version": "x" * 500, "hot": 1, "ip": "x"})
+    assert bad == dict.fromkeys(("temp", "uptime", "free", "total", "mem")) | {"model": "", "version": "x" * 60, "hot": False, "low": False}
+
+
+async def test_system_info(world):
+    m, c, dev = world
+    s = (await (await c.get("/api/state")).json())["system"]
+    assert s["repeater"] is None and s["main"]["version"] and s["main"]["free"] > 0
+    assert (await c.post("/api/repeater/system", json={"temp": 50})).status == 200
+    assert m.repeater_info is None  # der eigene Rechner zaehlt nicht
+    assert (await c.post("/api/repeater/system", json=[1])).status == 400
+    m.set_repeater_info({"temp": 51, "version": "2.0.1"}, "192.168.10.3")
+    assert m.repeater() is None  # ist kein Lebenszeichen
+    m.repeater_alive()
+    s = (await (await c.get("/api/state")).json())["system"]["repeater"]
+    assert s["temp"] == 51 and s["ip"] == "192.168.10.3"
+    m.forget_repeater()
+    assert m.repeater_info is None
+
+
 async def test_internet(world):
     m, c, dev = world
     j = await job(m, c, "internet/scan")

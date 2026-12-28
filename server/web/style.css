@@ -92,6 +92,7 @@ background:repeating-linear-gradient(var(--slat) 0 9px,var(--slat2) 9px 11px);bo
 .item b,.item small{display:block}
 .item b,.row b{font-weight:600}
 .item small{color:var(--muted);font-size:.92rem}
+.pi dl{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:12px 16px;margin:12px 0 4px}.pi dt{color:var(--muted);font-size:.86rem}.pi dd{margin:0;font-weight:600;overflow-wrap:anywhere}.pi .bad dd{color:var(--bad)}
 .item>svg{width:20px;height:20px;color:var(--muted)}
 .switch{display:block;flex:none;width:54px;height:32px;border-radius:16px;background:var(--line);position:relative;transition:background .15s}
 .switch::after{content:"";position:absolute;left:4px;top:4px;width:24px;height:24px;border-radius:50%;background:#fff;transition:transform .15s}

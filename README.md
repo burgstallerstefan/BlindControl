@@ -58,6 +58,8 @@ Ohne Internet muss die Uhr nach einem Stromausfall unter „Zeitpläne“ gestel
 
 **Logo beim Hochfahren:** `server/web/logo.png` (PNG mit 8 Bit je Farbe, am besten 880 Pixel breit) kommt mit den Updates auf beide Pis. Alle Fassungen des Logos liegen in `logo/`.
 
+Unter *Einstellungen → Raspberry Pis* stehen für beide Pis Temperatur, Stromversorgung, Version, Laufzeit, freier Speicher, RAM und IP-Adresse. Ab 80 °C und bei Unterspannung erscheint eine Störung.
+
 ## Backup
 
 *Einstellungen → Auf USB-Stick sichern* schreibt `backup.zip` auf einen Stick am Main-Pi (FAT32 oder exFAT, die vorige Fassung bleibt als `backup-alt.zip`). Liegt sie auf dem Installer-Stick, bietet der Installer sie zur Auswahl an. *Backup herunterladen* lädt eine ZIP-Datei mit Rollläden, Fahrzeiten, Zeitplänen, Standort, Fotos und dem Hotspot-Passwort herunter. **Privat aufbewahren und nicht in dieses Repo legen.** *Vom USB-Stick wiederherstellen* oder *Backup hochladen* ersetzt damit alles. Das Hotspot-Passwort wird nur übernommen, wenn gerade keine Shellys verbunden sind, sonst verlören sie den Hotspot. Das Passwort des Internet-WLANs ist nicht enthalten.

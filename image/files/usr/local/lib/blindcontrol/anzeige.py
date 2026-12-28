@@ -1,7 +1,11 @@
 #!/usr/bin/python3
 """Vollbild-Browser fuer die Oberflaeche. Laedt nach Fehlern und Abstuerzen von selbst neu."""
+import json
 import os
 import subprocess
+import sys
+import threading
+import time
 import urllib.request
 
 import gi
@@ -67,6 +71,25 @@ def fetch_logo():
     return True
 
 
+def report():
+    """Meldet Temperatur, Stromversorgung und Co. an den Main-Pi, damit die App beide Pis zeigt."""
+    sys.path.insert(0, "/opt/blindcontrol/aktuell/server")
+    from blindcontrol import __version__
+    from blindcontrol.sysinfo import System
+    system, n = System(__version__), 0
+    url = f"http://{os.environ.get('BC_SERVER', '192.168.10.2')}/api/repeater/system"
+    while True:
+        try:
+            system.watch()
+            if n % 6 == 0:
+                req = urllib.request.Request(url, json.dumps(system.read()).encode(), {"Content-Type": "application/json"})
+                urllib.request.urlopen(req, timeout=3).close()
+        except (OSError, ValueError):
+            pass  # Main-Pi gerade nicht erreichbar
+        n += 1
+        time.sleep(5)
+
+
 ctx = WebKit2.WebContext.new_ephemeral()
 ctx.set_cache_model(WebKit2.CacheModel.DOCUMENT_VIEWER)  # wenig Speicher
 content = WebKit2.UserContentManager()
@@ -98,4 +121,5 @@ view.load_uri(START)
 if os.path.exists("/run/blindcontrol/rolle-anzeige"):
     GLib.timeout_add_seconds(60, lambda: fetch_logo() and False)
     GLib.timeout_add_seconds(3600, fetch_logo)
+    threading.Thread(target=report, daemon=True).start()
 Gtk.main()

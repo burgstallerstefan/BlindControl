@@ -10,10 +10,12 @@ from pathlib import Path
 
 import aiohttp
 
+from . import __version__
 from .shelly import Shelly, ShellyError
 from .backup import read_backup, restore_photos, write_backup
 from .screen import DELAYS, MODES, Photos, load_weather
 from .sun import PLACES, sun_times, window_sun
+from .sysinfo import System, clean
 from .store import clean_facing, clean_time, new_blind, parse_import
 from .wifi import WifiError
 
@@ -94,6 +96,8 @@ class Manager:
         self.batch = 0
         self.repeater_seen = None  # letztes Lebenszeichen, monoton
         self.started = time.monotonic()
+        self.system = System(__version__, os.path.dirname(store.path))
+        self.main_info, self.repeater_info = self.system.read(), None
         self.photos = Photos(os.path.dirname(store.path))
         self.usb_dir = os.path.join(os.path.dirname(store.path), "usb")
         self.weather = None
@@ -109,6 +113,7 @@ class Manager:
         self.sched_task = asyncio.create_task(self._schedule_loop())
         self.net_task = asyncio.create_task(self._net_loop())
         self.weather_task = asyncio.create_task(self._weather_loop())
+        self.system_task = asyncio.create_task(self._system_loop())
 
     def _import_file(self):
         """Liste von der Boot-Partition, nur solange noch nichts angelegt ist."""
@@ -121,7 +126,7 @@ class Manager:
             print(f"Import fehlgeschlagen: {e}", flush=True)
 
     async def stop(self):
-        tasks = [*self.tasks.values(), self.sched_task, self.net_task, self.weather_task]
+        tasks = [*self.tasks.values(), self.sched_task, self.net_task, self.weather_task, self.system_task]
         if self.job_task and not self.job_task.done():
             tasks.append(self.job_task)  # stellt im finally den Hotspot wieder her
         for t in tasks:
@@ -156,7 +161,7 @@ class Manager:
                 "online": r.online, "profile": r.profile, "calibrated": r.calibrated,
                 "error": r.error})
         return {"next": self.next_run(now), "sun": self.sun_info(now),
-                "repeater": self.repeater(),
+                "repeater": self.repeater(), "system": {"main": self.main_info, "repeater": self.repeater_info},
                 "screen": self.store.settings["screen"], "photos": self.photos.names(), "weather": self.weather,
                 "today": [self._today(sc, now) for sc in self.store.schedules], "location": self.store.settings["location"],
                 "auto_update": self.store.settings["auto_update"], "update": self.update_info(), "net": self.net,
@@ -968,8 +973,14 @@ class Manager:
         if fresh:
             self.notify()
 
+    def set_repeater_info(self, d, ip):
+        info = clean(d) | {"ip": ip}
+        if info != self.repeater_info:
+            self.repeater_info = info
+            self.notify()
+
     def forget_repeater(self):
-        self.store.settings["repeater"], self.repeater_seen = False, None
+        self.store.settings["repeater"], self.repeater_seen, self.repeater_info = False, None, None
         self.store.save()
         self.notify()
 
@@ -1000,6 +1011,19 @@ class Manager:
             return print(f"Wetter: {e!r}", flush=True)
         self.weather_try = time.monotonic() + 1800
         self.notify()
+
+    async def _system_loop(self):
+        n = 0
+        while True:
+            try:
+                self.system.watch()
+                if n % 6 == 0 and (info := self.system.read()) != self.main_info:
+                    self.main_info = info
+                    self.notify()
+            except Exception as e:
+                print(f"System: {e!r}", flush=True)
+            n += 1
+            await asyncio.sleep(5)
 
     async def _weather_loop(self):
         while True:
