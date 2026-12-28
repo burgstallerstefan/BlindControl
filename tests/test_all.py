@@ -363,6 +363,30 @@ def test_installer_role_file():
     assert "geheim" not in ns["set_role"](text, "repeater")
 
 
+def test_installer_loose_card(monkeypatch):
+    """Eine Karte mit Wackelkontakt laesst die Knoepfe nicht blinken, wird aber gemeldet."""
+    path = "image/files/usr/local/lib/blindcontrol/installer.py"
+    ns = {"__name__": "installer"}
+    exec(compile(open(path).read().replace("STICK = root_disk()", 'STICK = "sda"'), path, "exec"), ns)
+    clock, there = [100.0], [None]
+    monkeypatch.setattr(ns["time"], "monotonic", lambda: clock[0])
+    ns["card"] = lambda: there[0]
+    c = {"dev": "mmcblk0", "gb": 32.0, "ok": True, "why": ""}
+
+    def second(card):
+        clock[0] += 1
+        there[0] = card
+        return ns["slot"].look()
+    assert second(None) is None
+    assert second(c) == c | {"loose": False}
+    seen = [second(c if i % 2 else None) for i in range(20)]  # jede Sekunde weg und wieder da
+    assert all(s and s["ok"] for s in seen) and not seen[0]["loose"] and seen[-1]["loose"]
+    assert [bool(second(None)) for _ in range(8)] == [True] * 5 + [False] * 3  # wirklich herausgenommen
+    for _ in range(40):
+        last = second(c)
+    assert last == c | {"loose": False}  # sitzt wieder fest
+
+
 async def test_installer_rescues_old_list(tmp_path):
     """Alte Karte der ersten Version, Backup ohne Rolllaeden: beides landet auf dem neuen System."""
     path = "image/files/usr/local/lib/blindcontrol/installer.py"

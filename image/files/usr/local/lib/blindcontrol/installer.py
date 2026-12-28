@@ -50,6 +50,30 @@ def card():
     return None
 
 
+class Slot:
+    """Glaettet Wackelkontakte: Kurz verschwundene Karten gelten noch 5 s als da, haeufige Aussetzer werden gemeldet."""
+
+    def __init__(self):
+        self.lock, self.card, self.at, self.missing, self.losses = threading.Lock(), None, 0, False, []
+
+    def look(self):
+        with self.lock:
+            now, c = time.monotonic(), card()
+            if c:
+                if self.missing and now - self.at < 30:
+                    self.losses.append(now)
+                self.card, self.at, self.missing = c, now, False
+            elif self.card:
+                self.missing = True
+                if now - self.at > 5:
+                    self.card = None
+            self.losses = [t for t in self.losses if now - t < 30]
+            return self.card and self.card | {"loose": len(self.losses) >= 3}
+
+
+slot = Slot()
+
+
 def say(text, percent):
     state.update(text=text, percent=percent)
     print(f"{percent:3d} % {text}", flush=True)
@@ -142,7 +166,11 @@ def copy_root(dst):
 
 
 def install(role, source):
-    c = card()
+    for _ in range(20):
+        c = card()
+        if c:
+            break
+        time.sleep(0.5)
     if not c or not c["ok"]:
         raise RuntimeError("Keine passende SD-Karte gefunden")
     disk, dst = "/dev/" + c["dev"], "/run/bc-ziel"
@@ -297,7 +325,10 @@ def start(role, source=None):
             threading.Thread(target=reboot_when_removed, daemon=True).start()
         except Exception as e:
             print(repr(e), flush=True)
-            state.update(step="fehler", error=str(e))
+            error = str(e)
+            if any(not card() or time.sleep(0.5) for _ in range(8)):
+                error = "Die SD-Karte hat den Kontakt verloren. Bitte fest einstecken oder eine andere Karte nehmen."
+            state.update(step="fehler", error=error)
     threading.Thread(target=work, daemon=True).start()
     return True
 
@@ -334,7 +365,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/ping":
             self.reply(200, {"ok": True})
         elif path == "/api/state":
-            self.reply(200, state | {"card": card()})
+            self.reply(200, state | {"card": slot.look()})
         else:
             self.reply(404, {})
 

@@ -28,15 +28,15 @@ const $=i=>document.getElementById(i),N={server:"Main Application",repeater:"Rep
 const post=(p,d)=>fetch("/api/"+p,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(d||{})}).then(poll);
 function draw(){let v=S.step;if(v==="fehler"&&retry)v="wahl";if(v==="wahl"&&ask)v="frage";
 for(const s of ["wahl","frage","laeuft","fertig","fehler"])$(s).hidden=s!==v;
-const c=S.card,ok=c&&c.ok;$("card").className=ok?"":"bad";
-$("card").textContent=!c?"Bitte eine SD-Karte einstecken (mindestens 4 GB).":ok?"SD-Karte gefunden: "+String(c.gb).replace(".",",")+" GB":"Diese SD-Karte ("+String(c.gb).replace(".",",")+" GB) geht nicht: "+c.why;
+const c=S.card,ok=c&&c.ok;$("card").className=ok&&!c.loose?"":"bad";
+$("card").textContent=!c?"Bitte eine SD-Karte einstecken (mindestens 4 GB).":ok?"SD-Karte gefunden: "+String(c.gb).replace(".",",")+" GB"+(c.loose?". Sie verliert immer wieder den Kontakt. Bitte fest einstecken oder eine andere Karte nehmen.":""):"Diese SD-Karte ("+String(c.gb).replace(".",",")+" GB) geht nicht: "+c.why;
 document.querySelectorAll("[data-r]").forEach(b=>b.disabled=!ok);$("yes").disabled=!ok;
-$("q").textContent=N[role]+" installieren?";$("qt").textContent="Alles auf der SD-Karte"+(c?" ("+String(c.gb).replace(".",",")+" GB)":"")+" wird gelöscht. "+(role==="server"?" Womit soll die Main Application starten?":"");
+$("q").textContent=N[role]+" installieren?";$("qt").textContent="Alles auf der SD-Karte"+(c?" ("+String(c.gb).replace(".",",")+" GB)":"")+" wird gelöscht. "+(role==="server"&&$("src").children.length?" Womit soll die Main Application starten?":"");
 $("bar").style.width=S.percent+"%";$("txt").textContent=S.text;$("err").textContent=S.error;
 $("kept").textContent="Dieser Pi ist jetzt: "+N[S.role]+"."+(S.kept&&S.kept.length?" Übernommen: "+S.kept.join(", ")+".":"")}
 const SRC={card:["Bisherige Einstellungen behalten","Zuletzt von einer SD-Karte auf den Stick gesichert"],backup:["Backup vom Stick nehmen","Rollläden, Zeiten, Fotos und Hotspot-Passwort"],empty:["Leer starten","Frisches System ohne Daten"]};let source="empty";
 async function choose(){let list=[];if(role==="server")try{list=(await(await fetch("/api/check",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"})).json()).sources}catch{}
-source=list[0]||"empty";const all=role==="server"?[...list,"empty"]:[];
+source=list[0]||"empty";const all=list.length?[...list,"empty"]:[];
 $("src").replaceChildren(...all.map(k=>{const b=document.createElement("button"),t=document.createElement("b"),u=document.createElement("span");t.textContent=SRC[k][0];u.textContent=SRC[k][1];b.append(t,u);b.className=k===source?"on":"";b.onclick=()=>{source=k;[...$("src").children].forEach(x=>x.className=x===b?"on":"")};return b}));ask=true;draw()}
 async function poll(){parent.postMessage("arx","*");try{S=await(await fetch("/api/state")).json();draw()}catch{}}
 document.querySelectorAll("[data-r]").forEach(b=>b.onclick=()=>{role=b.dataset.r;b.disabled=true;choose()});
