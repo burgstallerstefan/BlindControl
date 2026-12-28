@@ -91,7 +91,11 @@ echo "== Images"
 BOOT_MB=256
 ROOT_MB=$(( $(du -sm --apparent-size "$ROOT" | cut -f1) * 115 / 100 + 250 ))
 rm -f "$WORK/root.ext4"; truncate -s ${ROOT_MB}M "$WORK/root.ext4"
-mkfs.ext4 -q -L bc-stick -m 1 -d "$ROOT" "$WORK/root.ext4"
+# Kernel und initrd liegen schon auf der Startpartition, nur von dort wird gestartet: nicht doppelt ins Image
+v=$(ls "$ROOT/lib/modules" | sort -V | tail -1); mkdir -p "$WORK/doppelt"
+mv "$ROOT/boot/vmlinuz-$v" "$ROOT/boot/initrd.img-$v" "$WORK/doppelt/"
+R=0; mkfs.ext4 -q -L bc-stick -m 1 -d "$ROOT" "$WORK/root.ext4" || R=$?
+mv "$WORK/doppelt"/* "$ROOT/boot/"; [ $R = 0 ]   # REUSE braucht sie wieder
 IMG=$OUT/blindcontrol-installer.img
 rm -f "$IMG" "$IMG.xz"; truncate -s $((BOOT_MB + ROOT_MB + 8))M "$IMG"
 printf 'label: dos\nstart=4MiB, size=%sMiB, type=c, bootable\nstart=%sMiB, size=%sMiB, type=83\n' \
