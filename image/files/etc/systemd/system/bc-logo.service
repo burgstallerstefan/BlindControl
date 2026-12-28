@@ -1,0 +1,14 @@
+[Unit]
+Description=BlindControl: Logo beim Hochfahren
+DefaultDependencies=no
+After=systemd-remount-fs.service systemd-udev-trigger.service
+Before=shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/lib/blindcontrol/logo.py
+TimeoutStartSec=20
+
+[Install]
+WantedBy=sysinit.target

@@ -103,6 +103,20 @@ const JPG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwY
     await until(async () => (await state()).schedules.some(x => !x.on), "pausiert"); await row.locator(".edit").click(); await phone.click("#dlg >> text=Löschen");
     await until(async () => (await state()).schedules.length === 1, "geloescht");
   });
+  await story("Sonnenschutz: Himmelsrichtung waehlen, Zeitplan nach Sonne", async () => {
+    await nav(phone, "plans"); await phone.click("#plan-new"); await phone.click("#dlg .seg >> text=Sonne am Fenster"); await phone.waitForSelector("#dlg >> text=Stell zuerst unter Einstellungen");
+    await phone.locator("#dlg .primary").click(); await phone.waitForSelector("#toast.show >> text=Himmelsrichtung"); await phone.click("#dlg >> text=Abbrechen");
+    await nav(touch, "setup"); await touch.locator("#manage .item", { hasText: "Büro" }).click(); await touch.locator("#dlg .chips button", { hasText: /^Süden$/ }).click(); await touch.locator("#dlg .primary").click();
+    await touch.locator("#manage .item", { hasText: "Büro" }).locator("text=Süden").waitFor(); const o = await blind("Büro"); eq(o.facing, 180, "Richtung"); if (o.sun.length !== 1) throw Error("keine Sonnenzeit im Süden");
+    await phone.click("#plan-new"); await phone.click("#dlg .seg >> text=Sonne am Fenster"); await phone.locator("#dlg .chips >> nth=0 >> text=Auf 25 %").click(); await phone.locator("#dlg .chips >> nth=1 >> text=Öffnen").click();
+    await phone.locator("#dlg .primary").click(); const s = await until(async () => { const s = await state(); return s.schedules.length === 2 && s; }, "gespeichert"), p = s.schedules.find(x => x.when === "sun"); eq([p.pos, p.after, p.all], [25, 100, true], "Plan");
+    await phone.locator(".plan", { hasText: "sobald die Sonne aufs Fenster scheint, danach öffnen" }).locator(".edit").click(); eq(await phone.locator("#dlg .chips >> nth=1 >> .on").textContent(), "Öffnen", "beim Bearbeiten"); await phone.click("#dlg >> text=Löschen"); await until(async () => (await state()).schedules.length === 1, "geloescht");
+  });
+  await story("Bildschirm drehen: Wahl geht an den Touchscreen", async () => {
+    await touch.evaluate(() => { window.webkit = { messageHandlers: { drehung: { postMessage: x => window.gedreht = x } } }; });
+    await nav(phone, "setup"); await phone.click("#do-rotate"); await phone.locator("#dlg .chips button", { hasText: /^90°$/ }).click(); await phone.locator("#dlg .primary").click();
+    await touch.waitForFunction(() => window.gedreht === "90"); eq((await state()).screen.mode, "both", "uebrige Einstellung"); await call("PUT", "screen", { rotate: 0 }); await touch.waitForFunction(() => window.gedreht === "0"); await nav(phone, "plans");
+  });
   await story("Zeitplan ohne Tage wird verstaendlich abgelehnt", async () => {
     await phone.click("#plan-new"); for (const d of ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]) await phone.locator("#dlg .chips button", { hasText: new RegExp(`^${d}$`) }).click();
     await phone.locator("#dlg .primary").click(); await phone.waitForSelector("#toast.show >> text=mindestens einen Tag"); await phone.click("#dlg >> text=Abbrechen"); eq((await state()).schedules.length, 1, "Anzahl");
@@ -131,7 +145,7 @@ const JPG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwY
   });
   let zip;
   await story("Backup am Handy speichern", async () => {
-    await nav(phone, "setup"); const [d] = await Promise.all([phone.waitForEvent("download"), phone.click("text=Backup speichern")]);
+    await nav(phone, "setup"); const [d] = await Promise.all([phone.waitForEvent("download"), phone.click("text=Backup herunterladen")]);
     zip = path.join(os.tmpdir(), "bc-story-backup.zip"); await d.saveAs(zip); if (fs.statSync(zip).size < 500) throw Error("Backup zu klein");
   });
   await story("Missgeschick: alles geloescht, Backup holt es zurueck", async () => {

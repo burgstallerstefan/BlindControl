@@ -23,6 +23,7 @@ jobs:
       - run: sudo sysctl -w net.ipv4.ip_unprivileged_port_start=80
       - run: npm install --no-save --prefix /tmp/pw playwright@1.63.0 && npx --prefix /tmp/pw playwright install --with-deps chromium
       - run: mkdir -p /tmp/bilder && NODE_PATH=/tmp/pw/node_modules tests/stories.sh /tmp/bilder
+      - run: TEST=tests/dialoge.js NODE_PATH=/tmp/pw/node_modules tests/stories.sh /tmp/bilder
       - if: failure()
         uses: actions/upload-artifact@v4
         with:

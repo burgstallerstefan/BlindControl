@@ -1,4 +1,4 @@
-# BlindControl
+# Arx
 
 Rollladensteuerung für Shelly Plus 2PM mit zwei Raspberry Pis.
 
@@ -27,7 +27,7 @@ Der **3B+** kann das ab Werk. Der **3B ohne Plus** braucht eine Starthilfe: Eine
 
 ## Einrichten
 
-Am Touchscreen oder im Browser unter `http://192.168.10.2` (oft auch `http://blindcontrol.local`) auf **Einstellungen**.
+Am Touchscreen oder im Browser unter `http://192.168.10.2` (im Heimnetz auch `http://arx-home.local`) auf **Einstellungen**.
 
 **Rollläden → Hinzufügen**
 
@@ -42,15 +42,25 @@ Danach geht es immer gleich weiter: **Kurz runter** tippen und schauen, welcher 
 
 **Fahrzeiten:** Jeder Rollladen hat eigene Zeiten für hoch und runter. Daraus wird die Position berechnet, Sensoren sind nicht nötig. *Zeiten messen* stoppt sie mit, *Zeiten übernehmen* kopiert sie auf andere Fenster.
 
-**Zeitpläne** laufen nach Uhrzeit oder nach Sonnenauf- und -untergang, auf Wunsch versetzt („30 Min. nach Sonnenuntergang“) und begrenzt („nicht früher als 07:00“). Dafür einmal den **Standort** wählen, gerechnet wird ohne Internet. Ohne Internet muss die Uhr nach einem Stromausfall unter „Zeitpläne“ gestellt werden.
+**Zeitpläne** laufen nach Uhrzeit oder nach Sonnenauf- und -untergang, auf Wunsch versetzt („30 Min. nach Sonnenuntergang“) und begrenzt („nicht früher als 07:00“). Dafür einmal den **Standort** wählen, gerechnet wird ohne Internet. 
+
+**Sonne am Fenster:** Bei jedem Rollladen lässt sich die Himmelsrichtung einstellen, in die das Fenster schaut. Ein Zeitplan „Sonne am Fenster“ fährt dann jedes Fenster genau, wenn die Sonne dort ankommt, und auf Wunsch wieder zurück, wenn sie weg ist. Gerechnet wird mit der Sonne ab 5° Höhe und bis 75° schräg aufs Fenster. Wolken, Nachbarhäuser und Bäume kennt das System nicht. Wer den Rollladen inzwischen selbst bewegt hat, dem fährt der Plan ihn nicht wieder auf, und ein weiter geschlossener Rollladen wird nie zum Beschatten geöffnet.
+
+Ohne Internet muss die Uhr nach einem Stromausfall unter „Zeitpläne“ gestellt werden.
 
 **Störungen:** Ist ein Shelly, der Repeater oder das Internet-WLAN nicht erreichbar, erscheint oben eine rote Leiste. Antippen oder herunterziehen zeigt alle Einzelheiten, das betroffene Fenster ist ausgegraut. Unter *Einstellungen → Verbindungen* steht, wie viele Shellys verbunden sind und ob der Repeater da ist.
 
 **Sperrbildschirm:** Zeigt nach einigen Minuten abwechselnd ein eigenes Foto mit kleiner Uhr und eine große Uhr mit Wetter und nächster Fahrt. Ein Tipp weckt auf, ohne etwas zu bedienen. Nachts erscheint nur eine gedimmte Uhr. Fotos am Handy unter *Einstellungen → Sperrbildschirm* hinzufügen. Das Wetter kommt von [Open-Meteo](https://open-meteo.com) (CC BY 4.0); dafür wird der auf etwa 1 km gerundete Standort übertragen.
 
+**Bildschirm drehen:** *Einstellungen → Bildschirm drehen* dreht Bild und Berührung am Touchscreen, auch dauerhaft nach einem Neustart.
+
+**Am Handy:** Hängt der Main-Pi im Heimnetz (LAN-Kabel am Router oder USB-WLAN-Stick), öffnet jedes Handy im selben WLAN `http://arx-home.local`. Kennt ein Gerät den Namen nicht, geht die IP-Adresse unter *Einstellungen → Verbindungen*. Der Name lässt sich in `blindcontrol.txt` ändern (`name=`).
+
+**Logo beim Hochfahren:** `server/web/logo.png` (PNG mit 8 Bit je Farbe, am besten 880 Pixel breit) kommt mit den Updates auf beide Pis. Alle Fassungen des Logos liegen in `logo/`.
+
 ## Backup
 
-*Einstellungen → Backup speichern* lädt eine ZIP-Datei mit Rollläden, Fahrzeiten, Zeitplänen, Standort, Fotos und dem Hotspot-Passwort herunter. **Privat aufbewahren und nicht in dieses Repo legen.** *Backup wiederherstellen* ersetzt damit alles. Das Hotspot-Passwort wird nur übernommen, wenn gerade keine Shellys verbunden sind, sonst verlören sie den Hotspot. Das Passwort des Internet-WLANs ist nicht enthalten.
+*Einstellungen → Auf USB-Stick sichern* schreibt `backup.zip` auf einen Stick am Main-Pi (FAT32 oder exFAT, die vorige Fassung bleibt als `backup-alt.zip`). Liegt sie auf dem Installer-Stick, bietet der Installer sie zur Auswahl an. *Backup herunterladen* lädt eine ZIP-Datei mit Rollläden, Fahrzeiten, Zeitplänen, Standort, Fotos und dem Hotspot-Passwort herunter. **Privat aufbewahren und nicht in dieses Repo legen.** *Vom USB-Stick wiederherstellen* oder *Backup hochladen* ersetzt damit alles. Das Hotspot-Passwort wird nur übernommen, wenn gerade keine Shellys verbunden sind, sonst verlören sie den Hotspot. Das Passwort des Internet-WLANs ist nicht enthalten.
 
 ## Internet und Updates
 
@@ -88,6 +98,7 @@ Das Hotspot-Passwort steht nicht in diesem Repo, sondern nur auf dem Main-Pi. Oh
 ```
 pip install aiohttp pytest pytest-asyncio
 tests/stories.sh            # User Stories im Browser (braucht Node und Playwright), nicht gleichzeitig mit pytest
+TEST=tests/dialoge.js tests/stories.sh Bilderordner   # alle Fenster in vier Bildschirmgrößen
 python -m pytest            # Port 80 auf 127.0.8.x wird gebraucht
 sudo image/build.sh         # baut den Installer nach out/, mit BACKUP=/pfad/backup.zip nur fuer private Images
 image/paket.sh 2.0.99       # baut nur das Update-Paket

@@ -1,0 +1,8 @@
+[Unit]
+Description=BlindControl: Backup auf USB-Stick kopieren
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/lib/blindcontrol/usb.py
+TimeoutStartSec=100

@@ -231,7 +231,7 @@ async def backup(request):
         await asyncio.to_thread(m.backup, f)
         size = f.tell()
         f.seek(0)
-        name = f"blindcontrol-backup-{time.strftime('%Y-%m-%d')}.zip"
+        name = f"Arx-Backup-{time.strftime('%Y-%m-%d')}.zip"
         resp = web.StreamResponse(headers={"Content-Type": "application/zip", "Content-Length": str(size),
                                            "Cache-Control": "no-store", "X-Frame-Options": "DENY",
                                            "Content-Disposition": f'attachment; filename="{name}"'})
@@ -259,6 +259,16 @@ async def restore(request):
     except BaseException:
         os.remove(path)
         raise
+    return ok()
+
+
+@routes.post("/api/usb/{action}")
+async def usb(request):
+    m = request.app[MGR]
+    jobs = {"save": m.job_usb_save, "restore": m.job_usb_restore}
+    if request.match_info["action"] not in jobs:
+        raise ValueError("Unbekannter Befehl")
+    m.start_job("usb", jobs[request.match_info["action"]])
     return ok()
 
 

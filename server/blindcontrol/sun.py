@@ -1,6 +1,7 @@
 """Sonnenauf- und -untergang (NOAA-Naeherung, Genauigkeit etwa eine Minute) ohne Internet."""
 from datetime import datetime, timedelta, timezone
-from math import acos, asin, cos, degrees, radians, sin
+from functools import lru_cache
+from math import acos, asin, atan2, cos, degrees, radians, sin
 
 PLACES = {
     "Wien": (48.21, 16.37), "Graz": (47.07, 15.44), "Linz": (48.31, 14.29), "Salzburg": (47.80, 13.05),
@@ -43,3 +44,47 @@ def sun_times(day, lat, lon):
         utc = datetime(2000, 1, 1, 12, tzinfo=timezone.utc) + timedelta(days=jd - 2451545.0)
         return utc.astimezone().replace(tzinfo=None)
     return local(transit - half), local(transit + half)
+
+
+FACINGS = {0: "Norden", 45: "Nordosten", 90: "Osten", 135: "Südosten", 180: "Süden", 225: "Südwesten",
+           270: "Westen", 315: "Nordwesten"}
+MAX_ANGLE = 75   # so schraeg darf die Sonne hoechstens auf das Fenster treffen
+MIN_HEIGHT = 5   # darunter verdecken Huegel, Baeume und Nachbarhaeuser die Sonne
+MIN_MINUTES = 20
+
+
+def sun_position(ts, lat, lon):
+    """(Himmelsrichtung 0 = Norden im Uhrzeigersinn, Hoehe) in Grad fuer einen Unix-Zeitpunkt."""
+    n = ts / 86400 + 2440587.5 - 2451545.0
+    m = radians((357.529 + 0.98560028 * n) % 360)
+    ecl = radians((280.459 + 0.98564736 * n + 1.915 * sin(m) + 0.02 * sin(2 * m)) % 360)
+    tilt = radians(23.439 - 0.00000036 * n)
+    ra, decl = atan2(cos(tilt) * sin(ecl), cos(ecl)), asin(sin(tilt) * sin(ecl))
+    hour = radians((280.46062 + 360.98564737 * n + lon) % 360) - ra
+    la = radians(lat)
+    height = asin(sin(la) * sin(decl) + cos(la) * cos(decl) * cos(hour))
+    azimuth = atan2(-sin(hour) * cos(decl), sin(decl) * cos(la) - cos(decl) * cos(hour) * sin(la))
+    return degrees(azimuth) % 360, degrees(height)
+
+
+@lru_cache(maxsize=32)
+def _path(day, lat, lon):
+    start = datetime(day.year, day.month, day.day)
+    end = start + timedelta(days=1)
+    return [(ts, *sun_position(ts, lat, lon)) for ts in range(int(start.timestamp()), int(end.timestamp()), 60)]
+
+
+@lru_cache(maxsize=256)
+def window_sun(day, lat, lon, facing):
+    """Zeitraeume (von, bis) in Ortszeit, in denen die Sonne an diesem Tag auf das Fenster scheint."""
+    spans, start, last = [], None, None
+    for ts, azimuth, height in _path(day, lat, lon):
+        if height >= MIN_HEIGHT and abs((azimuth - facing + 180) % 360 - 180) <= MAX_ANGLE:
+            start, last = start or ts, ts
+        elif start:
+            spans.append((start, last))
+            start = None
+    if start:
+        spans.append((start, last))
+    return tuple((datetime.fromtimestamp(a), datetime.fromtimestamp(b)) for a, b in spans
+                 if b - a >= MIN_MINUTES * 60)

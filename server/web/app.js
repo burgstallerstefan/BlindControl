@@ -150,7 +150,7 @@ function screenDialog() {
   dialog("Sperrbildschirm", [el("h3", {}, "Was wird gezeigt"), chips(Object.entries(MODES), mode, true), el("h3", {}, "Nach welcher Zeit"),
     chips([[0, "Nie"], ...[1, 2, 5, 10, 30].map(m => [m, m + " Min."])], after, true),
     el("h3", {}, S.photos.length ? `Fotos (${S.photos.length}), antippen zum Löschen` : "Fotos"), grid,
-    kiosk ? el("p", { class: "muted" }, `Fotos hinzufügen: am Handy im selben Netz http://${location.host} öffnen, dann Einstellungen, Sperrbildschirm.`)
+    kiosk ? el("p", { class: "muted" }, `Fotos hinzufügen: am Handy im selben WLAN http://${S.net.host} öffnen, dann Einstellungen, Sperrbildschirm.`)
       : el("div", { class: "chips" }, el("button", { type: "button", onclick: () => $("#photo-file").click() }, "Fotos hinzufügen")),
     el("p", { class: "muted" }, `Ein Tipp weckt den Bildschirm auf, ohne etwas zu bedienen. Nachts erscheint nur eine gedimmte Uhr. ${hint}`)],
     [el("button", { type: "button", class: "primary", onclick: async () => { if (await api("PUT", "screen", { mode: [...mode][0], after: [...after][0] })) dlg.close(); } }, "Speichern")]);
@@ -190,10 +190,11 @@ function renderAlarm() {
   if (changed("alarm", list.map(a => a.slice(0, 2)))) $("#alarm-list").replaceChildren(...list.map(([t, d, b]) => el("div", { class: "item" }, el("span", {}, el("b", {}, t), el("small", {}, d)), b)));
   const line = (state, t, d) => el("div", { class: "item" }, el("i", { class: "dot " + state }), el("span", {}, el("b", {}, t), el("small", {}, d)));
   const net = S.net.lan || S.net.wlan;
-  if (changed("links", [seenNow, n, S.repeater, net, S.net.ssid])) $("#links").replaceChildren(
+  if (changed("links", [seenNow, n, S.repeater, net, S.net])) $("#links").replaceChildren(
     line(!n ? "none" : seenNow < n ? "bad" : "", "Shellys", n ? `${seenNow} von ${n} verbunden` : "Noch keine angelegt"),
     line(S.repeater == null ? "none" : S.repeater ? "" : "bad", "Repeater", S.repeater == null ? "Hat sich noch nie gemeldet" : S.repeater ? "Verbunden" : "Nicht verbunden"),
-    line(net ? "" : S.net.ssid ? "bad" : "none", "Internet", net ? "Verbunden" : "Nicht verbunden, wird nur für Wetter, Uhrzeit und Updates gebraucht"));
+    line(net ? "" : S.net.ssid ? "bad" : "none", "Internet", net ? "Verbunden" : "Nicht verbunden, wird nur für Wetter, Uhrzeit und Updates gebraucht"),
+    line(S.net.ip ? "" : "none", "App am Handy", S.net.ip ? `Im selben WLAN: http://${S.net.host} oder http://${S.net.ip}` : "Der Main-Pi ist noch nicht im Heimnetz. LAN-Kabel an den Router oder unter Internet mit dem WLAN verbinden"));
 }
 { // antippen oder herunterziehen
   const bar = $("#alarm-bar"); let y = null, dragged = false;
@@ -281,9 +282,17 @@ const posText = p => p === 100 ? "Öffnen" : p === 0 ? "Schließen" : `Auf ${p} 
 const dayText = d => d.length === 7 ? "Täglich" : d.join() === "0,1,2,3,4" ? "Montag bis Freitag" : d.join() === "5,6" ? "Wochenende" : d.map(i => DAYS[i]).join(", ");
 const savePlans = p => api("PUT", "schedules", { schedules: p });
 const kind = p => p.when || "time";
+const FACING = [[0, "Norden"], [45, "Nordosten"], [90, "Osten"], [135, "Südosten"], [180, "Süden"], [225, "Südwesten"], [270, "Westen"], [315, "Nordwesten"]];
+const facingText = f => FACING.find(x => x[0] === f)?.[1];
+/* Himmelsrichtung eines Fensters; get() liefert Grad oder null */
+function facingField(b) {
+  const sel = new Set([b.facing ?? null]);
+  return [[el("h3", {}, "Wohin schaut das Fenster?"), el("p", { class: "muted" }, b.sun?.length ? `Heute scheint die Sonne hier ${b.sun.map(x => x.replace("–", " bis ")).join(" und ")}.` : "Nur für Zeitpläne nach dem Sonnenstand. Kompass am Handy: vom Zimmer aus nach draußen halten."),
+    chips([[null, "Egal"], ...FACING], sel, true)], () => [...sel][0]];
+}
 const SUN = { sunrise: "Sonnenaufgang", sunset: "Sonnenuntergang" };
 const sunText = (w, o) => o ? `${Math.abs(o)} Min. ${o < 0 ? "vor" : "nach"} ${SUN[w]}` : `bei ${SUN[w]}`;
-const limitText = (w, l) => (w === "sunrise" ? "frühestens " : "spätestens ") + l;
+const limitText = (w, l) => (w !== "sunset" ? "frühestens " : "spätestens ") + l;
 const pct = t => (+t.slice(0, 2) * 60 + +t.slice(3)) / 14.4;
 function renderPlans() {
   $("#clock-warn").hidden = S.clock.ok;
@@ -301,9 +310,9 @@ function renderPlans() {
   $("#plan-list").replaceChildren(...(S.schedules.length ? S.schedules.map((p, i) => {
     const w = kind(p), who = p.all ? "alle" : p.blinds.map(b => names[b]).join(", ");
     return el("div", { class: "row plan" + (p.on ? "" : " off") },
-      el("button", { class: "edit", onclick: () => planDialog(i) }, icon(w === "sunrise" ? "rise" : w === "sunset" ? "set" : "clock"),
+      el("button", { class: "edit", onclick: () => planDialog(i) }, icon(w === "sunrise" ? "rise" : w === "sunset" ? "set" : w === "sun" ? "clear" : "clock"),
         el("span", { class: "at" }, w === "time" ? p.time : S.today[i] || "–"),
-        el("span", { class: "t" }, el("b", {}, `${posText(p.pos)}, ${who}`), el("span", {}, [dayText(p.days), w !== "time" && sunText(w, p.offset), p.limit && limitText(w, p.limit)].filter(Boolean).join(", ")))),
+        el("span", { class: "t" }, el("b", {}, `${posText(p.pos)}, ${who}`), el("span", {}, [dayText(p.days), w === "sun" ? `sobald die Sonne aufs Fenster scheint, danach ${p.after == null ? "bleibt es so" : posText(p.after).toLowerCase()}` : w !== "time" && sunText(w, p.offset), p.limit && limitText(w, p.limit)].filter(Boolean).join(", ")))),
       toggle(p.on, "Aktiv", () => savePlans(S.schedules.map((q, j) => j === i ? { ...q, on: !q.on } : q))));
   }) : [el("p", { class: "muted" }, "Noch keine Zeitpläne. Lass die Rollläden zum Beispiel bei Sonnenuntergang schließen.")]));
 }
@@ -330,12 +339,19 @@ function clockStep(text, onset) {
   return el("div", { class: "step" }, b("−", "Stunde zurück", add(-1, 0)), b("+", "Stunde vor", add(1, 0)), t, b("−", "Minuten zurück", add(0, -5)), b("+", "Minuten vor", add(0, 5)));
 }
 function planDialog(i, draft) {
-  const p = draft || (i == null ? { when: "time", time: "07:00", offset: 0, limit: null, days: [0, 1, 2, 3, 4, 5, 6], all: true, blinds: [], pos: 100, on: true }
+  const p = draft || (i == null ? { when: "time", time: "07:00", offset: 0, limit: null, days: [0, 1, 2, 3, 4, 5, 6], all: true, blinds: [], pos: 100, after: null, on: true }
     : { ...S.schedules[i], when: kind(S.schedules[i]), offset: S.schedules[i].offset || 0, time: S.schedules[i].time || "07:00" });
-  const days = new Set(p.days), pos = new Set([p.pos]), who = new Set(p.all ? ["*"] : p.blinds);
-  const collect = () => Object.assign(p, { days: [...days], all: who.has("*"), blinds: [...who].filter(x => x !== "*"), pos: [...pos][0] });
+  const days = new Set(p.days), pos = new Set([p.pos]), after = new Set([p.after ?? null]), who = new Set(p.all ? ["*"] : p.blinds);
+  const collect = () => Object.assign(p, { days: [...days], all: who.has("*"), blinds: [...who].filter(x => x !== "*"), pos: [...pos][0], after: p.when === "sun" ? [...after][0] : null });
   const box = el("div");
+  const limitRow = (name, sub, std, txt) => [el("div", { class: "group" }, el("button", { type: "button", class: "item", role: "switch", "aria-checked": String(!!p.limit), onclick: () => { p.limit = p.limit ? null : std; draw(); } },
+    el("span", {}, el("b", {}, name), el("small", {}, sub)), el("i", { class: "switch" }))),
+    ...(p.limit ? [clockStep(p.limit, t => { p.limit = t; txt?.(); })] : [])];
+  const later = el("div"), what = el("h3");
   const draw = () => {
+    what.textContent = p.when === "sun" ? "Wenn die Sonne kommt" : "Was passiert"; later.replaceChildren(...(p.when === "sun" ? [el("h3", {}, "Wenn sie wieder weg ist"), chips([[null, "Nichts tun"], ...opts], after, true)] : []));
+    if (p.when === "sun") return box.replaceChildren(el("p", { class: "muted" }, S.blinds.some(b => b.facing != null) ? "Die Uhrzeit wird für jedes Fenster aus seiner Himmelsrichtung berechnet. Wolken erkennt das System nicht." : "Stell zuerst unter Einstellungen bei den Rollläden ein, wohin die Fenster schauen."),
+      ...limitRow("Nicht früher als", "Damit morgens niemand zu früh wach wird", "08:00"));
     if (p.when === "time") return box.replaceChildren(clockStep(p.time, t => p.time = t));
     const words = el("span", { class: "words" }), base = S.sun[p.when === "sunrise" ? "rise" : "set"];
     const txt = () => {
@@ -347,12 +363,12 @@ function planDialog(i, draft) {
     const name = p.when === "sunrise" ? "Nicht früher als" : "Nicht später als";
     txt();
     box.replaceChildren(el("div", { class: "step" }, b("−", "Früher", -5), words, b("+", "Später", 5)),
-      el("div", { class: "group" }, el("button", { type: "button", class: "item", role: "switch", "aria-checked": String(!!p.limit), onclick: () => { p.limit = p.limit ? null : p.when === "sunrise" ? "07:00" : "20:00"; draw(); } },
-        el("span", {}, el("b", {}, name), el("small", {}, p.when === "sunrise" ? "Damit im Sommer niemand zu früh wach wird" : "Damit es im Sommer nicht zu spät wird")), el("i", { class: "switch" }))),
-      ...(p.limit ? [clockStep(p.limit, t => { p.limit = t; txt(); })] : []));
+      ...limitRow(name, p.when === "sunrise" ? "Damit im Sommer niemand zu früh wach wird" : "Damit es im Sommer nicht zu spät wird", p.when === "sunrise" ? "07:00" : "20:00", txt));
   };
-  const seg = el("div", { class: "seg" }, ...[["time", "Uhrzeit"], ["sunrise", "Aufgang"], ["sunset", "Untergang"]].map(([v, t]) => el("button", { type: "button", class: p.when === v ? "on" : "", onclick: e => {
-    if (v !== "time" && !S.location) { collect(); p.when = v; p.limit = null; return placeDialog(() => planDialog(i, p)); }
+  const seg = el("div", { class: "seg four" }, ...[["time", "Uhrzeit"], ["sunrise", "Aufgang"], ["sunset", "Untergang"], ["sun", "Sonne am Fenster"]].map(([v, t]) => el("button", { type: "button", class: p.when === v ? "on" : "", onclick: e => {
+    const first = v === "sun" && i == null && p.when !== v; if (first) { collect(); p.pos = 25; p.after = 100; }  // ueblicher Sonnenschutz als Vorschlag
+    if (v !== "time" && !S.location) { if (!first) collect(); p.when = v; p.limit = null; return placeDialog(() => planDialog(i, p)); }
+    if (first) { p.when = v; p.limit = null; return planDialog(i, p); }
     if (p.when !== v) p.limit = null;
     p.when = v; [...seg.children].forEach(x => x.classList.toggle("on", x === e.currentTarget)); draw();
   } }, t)));
@@ -363,7 +379,7 @@ function planDialog(i, draft) {
     if (await savePlans(list)) dlg.close();
   };
   draw();
-  dialog(i == null ? "Neuer Zeitplan" : "Zeitplan bearbeiten", [seg, box, el("h3", {}, "Was passiert"), chips(opts, pos, true), el("h3", {}, "Welche Rollläden"),
+  dialog(i == null ? "Neuer Zeitplan" : "Zeitplan bearbeiten", [seg, box, what, chips(opts, pos, true), later, el("h3", {}, "Welche Rollläden"),
     chips([["*", "Alle"], ...S.blinds.map(x => [x.id, x.name])], who), el("h3", {}, "An welchen Tagen"), chips(DAYS.map((d, j) => [j, d]), days)],
     [i != null && el("button", { type: "button", class: "danger", onclick: save(true) }, "Löschen"),
      el("button", { type: "button", class: "primary", onclick: save(false) }, "Speichern")].filter(Boolean));
@@ -417,6 +433,13 @@ $("#do-pass").onclick = () => {
   dialog("Hotspot-Passwort ändern", [f, el("p", { class: "muted" }, "Am besten jetzt notieren. Alle Shellys müssen eingeschaltet und verbunden sein, auch noch nicht angelegte. Der Vorgang dauert einige Minuten, bitte so lange nichts ausschalten.")],
     [el("button", { type: "button", class: "primary", onclick: async () => { if (await api("POST", "setup/password", { password: i.value })) dlg.close(); } }, "Ändern")]);
 };
+$("#do-rotate").onclick = () => {
+  const sel = new Set([S.screen.rotate ?? 0]);
+  dialog("Bildschirm drehen", [el("p", {}, "Dreht den Touchscreen, auch dauerhaft nach einem Neustart. Er startet dafür kurz neu."), chips([[0, "Normal"], [90, "90°"], [180, "180° (Kopf)"], [270, "270°"]], sel, true)],
+    [el("button", { type: "button", class: "primary", onclick: async () => { if (await api("PUT", "screen", { rotate: [...sel][0] })) dlg.close(); } }, "Drehen")]);
+};
+$("#usb-save").onclick = () => confirmBox("Auf USB-Stick sichern", "Steck einen USB-Stick am Main-Pi an (FAT32 oder exFAT, vorhandene Dateien bleiben). Mit dem Installer-Stick steht das Backup bei der nächsten Installation gleich zur Auswahl.", "Sichern", () => { $("#page").scrollTo(0, 0); api("POST", "usb/save", {}); });
+$("#usb-load").onclick = () => confirmBox("Vom USB-Stick wiederherstellen", "Alle Rollläden, Zeitpläne, Fotos und Einstellungen werden durch das Backup auf dem Stick am Main-Pi ersetzt.", "Wiederherstellen", () => { $("#page").scrollTo(0, 0); api("POST", "usb/restore", {}); });
 $("#do-import").onclick = () => $("#file").click();
 $("#file").onchange = async e => {
   const f = e.target.files[0]; e.target.value = "";
@@ -434,8 +457,9 @@ function blindForm(title, b, extra, onsave) {
   const [f1, name] = field("Name", { value: b.name || "", placeholder: "z. B. Küche", maxLength: 40 });
   const [f2, up] = field("Fahrzeit hoch (Sekunden)", { value: b.up ?? "", inputMode: "decimal", placeholder: "30" });
   const [f3, down] = field("Fahrzeit runter (Sekunden)", { value: b.down ?? "", inputMode: "decimal", placeholder: "30" });
-  dialog(title, [f1, el("div", { class: "two" }, f2, f3), ...extra],
-    [el("button", { type: "button", class: "primary", onclick: async () => { if (await onsave({ name: name.value, up: secs(up), down: secs(down) })) dlg.close(); } }, "Speichern")]);
+  const [ff, facing] = facingField(b);
+  dialog(title, [f1, el("div", { class: "two" }, f2, f3), ...ff, ...extra],
+    [el("button", { type: "button", class: "primary", onclick: async () => { if (await onsave({ name: name.value, up: secs(up), down: secs(down), facing: facing() })) dlg.close(); } }, "Speichern")]);
 }
 function testButtons(ip) {
   const t = d => () => toast("Moment …") || api("POST", "setup/test", { ip, dir: d }).then(r => r && toast("Fährt 1,5 Sekunden"));
@@ -445,12 +469,12 @@ function testButtons(ip) {
 let awaiting = false;
 function whichWindow(b) {
   const [f, name] = field("Name des Fensters", { value: /^Rollladen \d+$/.test(b.name) ? "" : b.name, placeholder: "z. B. Küche", maxLength: 40 });
-  const save = async () => {
+  const [ff, facing] = facingField(b), save = async () => {
     if (!name.value.trim()) return toast("Bitte einen Namen eingeben");
-    return await api("PATCH", "blinds/" + b.id, { name: name.value });
+    return await api("PATCH", "blinds/" + b.id, { name: name.value, facing: facing() });
   };
   dialog("Welches Fenster ist das?", [el("p", {}, "Lass den Rollladen kurz fahren und schau, welcher sich bewegt."),
-    el("div", { class: "chips" }, ...testButtons(b.ip).reverse(), el("button", { type: "button", onclick: async () => { if (await api("POST", `blinds/${b.id}/invert`, {})) toast("Richtung getauscht"); } }, "Fährt verkehrt herum")), f],
+    el("div", { class: "chips" }, ...testButtons(b.ip).reverse(), el("button", { type: "button", onclick: async () => { if (await api("POST", `blinds/${b.id}/invert`, {})) toast("Richtung getauscht"); } }, "Fährt verkehrt herum")), f, ...ff],
     [el("button", { type: "button", onclick: async () => { if (await save()) dlg.close(); } }, "Zeiten später"),
      el("button", { type: "button", class: "primary", onclick: async () => { if (await save()) measureDialog({ ...b, name: name.value.trim() }); } }, "Zeiten messen")]);
 }
@@ -510,12 +534,14 @@ function renderSetup() {
   $("#job").hidden = !j.text && !j.error;
   $("#job").classList.toggle("err", !!j.error); $("#job .spin").hidden = !j.running;
   $("#job-text").textContent = j.error || j.text;
-  for (const b of ["#do-add", "#do-net", "#do-pass"]) $(b).disabled = j.running;
+  for (const b of ["#do-add", "#do-net", "#do-pass", "#usb-save", "#usb-load"]) $(b).disabled = j.running;
   $("#pass-warn").hidden = S.password_changed;
   $("#place-text").textContent = S.location ? `${S.location.name}, Sonne heute ${S.sun.rise} bis ${S.sun.set}` : "Für Zeitpläne nach Sonnenauf- und -untergang";
   const n = S.net, u = S.update;
   $("#net-text").textContent = n.lan ? "Verbunden per Kabel" : n.wlan ? `Verbunden mit ${n.ssid || "WLAN"}` : n.ssid ? `${n.ssid} nicht erreichbar` : "Nicht verbunden";
   $("#do-auto").setAttribute("aria-checked", String(S.auto_update));
+  $("#rotate-text").textContent = S.screen.rotate ? `${S.screen.rotate}° gedreht` : "Nicht gedreht";
+  if (kiosk && S.screen.rotate != null) window.webkit?.messageHandlers?.drehung?.postMessage(String(S.screen.rotate));
   $("#update-text").textContent = [`Version ${S.version}`, S.auto_update && u.check, u.last].filter(Boolean).join(". ");
   if (changed("results", [j.kind, j.results, S.blinds.map(b => b.ip)])) $("#results").replaceChildren(...j.results.map(r => {
     if (j.kind.startsWith("internet")) return el("div", { class: "row" }, el("div", { class: "t" }, el("b", {}, r.ssid), el("span", {}, `Signal ${r.signal} %${r.secured ? "" : ", ohne Passwort"}`)),
@@ -537,8 +563,8 @@ function renderSetup() {
       el("div", { class: "acts" }, ...testButtons(r.ip), mine ? el("button", { disabled: true }, "Angelegt") :
         el("button", { class: "primary", onclick: async () => { const x = await api("POST", "setup/adopt", { ip: r.ip, name: r.name || "" }); if (x) whichWindow({ id: x.id, ip: r.ip, name: r.name || "" }); } }, "Anlegen")));
   }));
-  if (changed("manage", S.blinds.map(b => [b.id, b.name, b.ip, b.up, b.down, b.calibrated, b.online, b.profile, b.error]))) $("#manage").replaceChildren(...(S.blinds.length ? S.blinds.map(b =>
-    choice(b.name, `${b.ip}, ${b.online === false || b.error ? status(b) : b.calibrated ? "eingemessen" : `hoch ${b.up} s, runter ${b.down} s`}`, () => editDialog(b))) : [el("p", { class: "item muted" }, "Noch keine angelegt.")]));
+  if (changed("manage", S.blinds.map(b => [b.id, b.name, b.ip, b.up, b.down, b.facing, b.sun, b.calibrated, b.online, b.profile, b.error]))) $("#manage").replaceChildren(...(S.blinds.length ? S.blinds.map(b =>
+    choice(b.name, `${b.ip}, ${b.online === false || b.error ? status(b) : b.calibrated ? "eingemessen" : `hoch ${b.up} s, runter ${b.down} s`}${b.facing != null ? ", " + facingText(b.facing) : ""}`, () => editDialog(b))) : [el("p", { class: "item muted" }, "Noch keine angelegt.")]));
 }
 function timesDialog(b, up, down) {
   const others = S.blinds.filter(o => o.id !== b.id), sel = new Set(), box = chips(others.map(o => [o.id, `${o.name} (${o.up}/${o.down} s)`]), sel);

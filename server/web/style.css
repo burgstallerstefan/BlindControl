@@ -181,5 +181,7 @@ dialog>form>.end{position:sticky;bottom:-22px;background:var(--panel);margin:8px
 .all button{width:60px;height:58px}.all>span{display:none}main{padding:12px}#cards{grid-template-columns:repeat(auto-fill,minmax(155px,1fr));gap:10px}}
 @media(max-width:640px){body{flex-direction:column-reverse}nav{width:auto;flex-direction:row;padding:6px 10px calc(6px + env(safe-area-inset-bottom))}nav button{flex:1;padding:7px 2px;font-size:.76rem}
 .sky{flex-wrap:wrap;gap:12px 18px;padding:16px}.all{width:100%}.all button{flex:1}#cards{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
-#toast{bottom:90px;width:max-content}.plan{flex-wrap:nowrap}.plan .edit{gap:12px}.plan .at{min-width:0}.day{margin-top:4px}}
+#toast{bottom:90px;width:max-content}.plan{flex-wrap:nowrap}.plan .edit{gap:12px;padding:8px 6px 8px 10px}.plan .edit>svg{display:none}.plan .at{font-size:1.15rem;min-width:0;flex:none}.seg.four{grid-auto-flow:row;grid-template-columns:1fr 1fr}.day{margin-top:4px}}
 @media(prefers-reduced-motion:reduce){#lock .slide,#lock .face{transition:none}.shade,#toast,.switch,.switch::after{transition:none}}
+#brand{display:block;margin:34px auto 10px;width:220px;height:auto}
+.plan .t{flex:1;min-width:0;overflow-wrap:anywhere;hyphens:auto}

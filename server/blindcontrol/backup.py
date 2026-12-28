@@ -4,7 +4,7 @@ import os
 import zipfile
 
 from .screen import MAX_PHOTOS, MAX_SIZE, NAME
-from .store import new_blind, parse_import
+from .store import clean_facing, new_blind, parse_import
 
 SETTINGS = "einstellungen.json"
 MAX_UPLOAD = 200 * 2**20
@@ -35,6 +35,7 @@ def read_backup(path):
             for it in parse_import(d["blinds"]):
                 b = new_blind(it["name"], it["ip"], it["up"], it["down"], it["mac"])
                 b["id"] = str(raw[it["ip"]].get("id") or b["id"])[:32]
+                b["facing"] = clean_facing(raw[it["ip"]].get("facing"))
                 blinds.append(b)
             if len({b["id"] for b in blinds}) != len(blinds):
                 raise ValueError

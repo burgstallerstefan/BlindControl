@@ -8,6 +8,7 @@ StartLimitIntervalSec=0
 
 [Service]
 User=anzeige
+StateDirectory=blindcontrol-anzeige
 PAMName=login
 EnvironmentFile=/run/blindcontrol/env
 Environment=XDG_SESSION_TYPE=wayland WLR_NO_HARDWARE_CURSORS=1 WLR_LIBINPUT_NO_DEVICES=1 NO_AT_BRIDGE=1
@@ -21,6 +22,8 @@ StandardError=journal
 UtmpIdentifier=tty7
 UtmpMode=user
 ExecStartPre=+/bin/chvt 7
+ExecStartPre=+/usr/bin/python3 /usr/local/lib/blindcontrol/drehen.py
+ExecStartPre=+/usr/bin/python3 /usr/local/lib/blindcontrol/logo.py
 ExecStart=/usr/local/lib/blindcontrol/kiosk.sh
 Restart=always
 RestartSec=3

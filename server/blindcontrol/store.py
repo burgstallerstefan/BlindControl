@@ -3,6 +3,8 @@ import json
 import os
 import uuid
 
+from .sun import FACINGS
+
 DEFAULT_TIME = 30.0
 
 
@@ -18,9 +20,18 @@ def clean_time(value, default=DEFAULT_TIME):
     return round(min(max(t, 1.0), 270.0), 1)
 
 
+def clean_facing(value):
+    """Himmelsrichtung, in die das Fenster schaut (0 = Norden, 90 = Osten ...), oder None."""
+    if value is None:
+        return None
+    if value not in FACINGS or isinstance(value, bool):
+        raise ValueError("Ungültige Himmelsrichtung")
+    return int(value)
+
+
 def new_blind(name, ip, up=None, down=None, mac=""):
     return {"id": uuid.uuid4().hex[:8], "name": str(name or "").strip()[:40],
-            "ip": ip, "mac": mac, "up": clean_time(up), "down": clean_time(down), "pos": None, "sync": True}
+            "ip": ip, "mac": mac, "up": clean_time(up), "down": clean_time(down), "pos": None, "sync": True, "facing": None}
 
 
 def parse_import(data):
@@ -55,7 +66,7 @@ class Store:
         self.internet_path = os.path.join(directory, "internet.json")
         self.blinds = []
         self.schedules = []
-        self.settings = {"location": None, "auto_update": True, "repeater": False, "screen": {"mode": "both", "after": 5}}
+        self.settings = {"location": None, "auto_update": True, "repeater": False, "screen": {"mode": "both", "after": 5, "rotate": None}}
         self.load()
 
     def load(self):

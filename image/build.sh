@@ -33,7 +33,7 @@ PKGS=(
   initramfs-tools zstd e2fsprogs dosfstools cloud-guest-utils fdisk kbd
   network-manager wpasupplicant dnsmasq-base iw wireless-regdb iproute2 iputils-ping nftables
   avahi-daemon libnss-mdns openssh-server sudo nano python3 python3-aiohttp
-  cage python3-gi gir1.2-webkit2-4.1 libgl1-mesa-dri libegl1 libgles2 fonts-inter
+  cage wlr-randr python3-gi gir1.2-webkit2-4.1 libgl1-mesa-dri libegl1 libgles2 fonts-inter
 )
 echo "== Grundsystem"
 mmdebstrap --mode=root --arch=arm64 --variant=minbase --include="${PKGS[*]}" \
@@ -58,8 +58,8 @@ LABEL=bc-stick / ext4 defaults,noatime 0 1
 LABEL=BCSTICK /boot/firmware vfat defaults,noatime,umask=0077,x-systemd.device-timeout=180 0 2
 tmpfs /tmp tmpfs nosuid,nodev,size=128M 0 0
 F
-printf '127.0.0.1 localhost\n127.0.1.1 blindcontrol blindcontrol-anzeige\n::1 localhost\n' > "$ROOT/etc/hosts"
-echo blindcontrol > "$ROOT/etc/hostname"
+printf '127.0.0.1 localhost\n127.0.1.1 arx-home\n::1 localhost\n' > "$ROOT/etc/hosts"
+echo arx-home > "$ROOT/etc/hostname"
 ln -sf /usr/share/zoneinfo/Europe/Vienna "$ROOT/etc/localtime"; echo Europe/Vienna > "$ROOT/etc/timezone"
 echo 'LANG=C.UTF-8' > "$ROOT/etc/default/locale"
 echo 'FSTYPE=ext4' > "$ROOT/etc/initramfs-tools/conf.d/blindcontrol"   # Dateisystempruefung in die initrd
@@ -71,7 +71,7 @@ id blindcontrol >/dev/null 2>&1 || useradd -r -s /usr/sbin/nologin -d /var/lib/b
 id anzeige >/dev/null 2>&1 || useradd -m -s /usr/sbin/nologin -G video,render,input anzeige
 id pi >/dev/null 2>&1 || useradd -m -s /bin/bash -G sudo pi
 python3 -m compileall -q /opt/blindcontrol/a/server
-systemctl enable bc-setup bc-grow blindcontrol bc-anzeige bc-installer NetworkManager avahi-daemon systemd-timesyncd bc-update.timer
+systemctl enable bc-setup bc-grow blindcontrol bc-anzeige bc-installer bc-logo bc-usb.path NetworkManager avahi-daemon systemd-timesyncd bc-update.timer
 systemctl disable ssh.service ssh.socket
 systemctl mask getty@tty1.service NetworkManager-wait-online.service systemd-networkd.service systemd-networkd.socket \
   systemd-networkd-wait-online.service apt-daily.timer apt-daily-upgrade.timer motd-news.timer

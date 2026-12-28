@@ -1,0 +1,10 @@
+[Unit]
+Description=BlindControl: Backup auf USB-Stick angefordert
+ConditionPathExists=/run/blindcontrol/rolle-server
+After=bc-setup.service
+
+[Path]
+PathExists=/var/lib/blindcontrol/usb/auftrag
+
+[Install]
+WantedBy=multi-user.target

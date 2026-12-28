@@ -1,6 +1,9 @@
 # BlindControl - Einstellungen fuer diesen Raspberry Pi
 # Aenderungen gelten nach dem naechsten Neustart.
 
+# Unter http://NAME.local ist die App im Heimnetz erreichbar (klein, ohne Leerzeichen).
+name=arx-home
+
 # server  = Main Application: Hotspot fuer die Shellys und Steuerung
 # anzeige = Repeater Application: Oberflaeche im Vollbild
 # installer = installiert vom USB-Stick auf die SD-Karte
@@ -25,7 +28,7 @@ wlan_land=AT
 server_ip=192.168.10.2
 anzeige_ip=192.168.10.3
 
-# Bildschirm drehen: 0, 90, 180 oder 270
+# Bildschirm drehen: 0, 90, 180 oder 270. Gilt, solange in der App nichts anderes gewaehlt ist.
 drehung=0
 
 # Fernzugriff per SSH (Benutzer: pi). Nur aktiv, wenn hier ein Passwort steht.

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import time
 from datetime import datetime
 
 import pytest
@@ -453,6 +454,173 @@ async def test_measure_times(world):
     await until(lambda: d.cfg["maxtime_open"] == 4.4)
 
 
+def test_window_sun(monkeypatch):
+    from datetime import date
+
+    from blindcontrol.sun import sun_position, window_sun
+    # Sonnenhoechststand Wien, 21.6.2027, 10:56 UTC: genau im Sueden, 90 - 48.21 + 23.44 Grad hoch
+    azimuth, height = sun_position(1813575360, 48.21, 16.37)
+    assert abs(azimuth - 180) < 1.5 and abs(height - 65.2) < 0.2
+    monkeypatch.setenv("TZ", "Europe/Vienna")
+    time.tzset()
+    try:
+        summer = {f: window_sun(date(2027, 6, 21), 48.1, 13.66, f) for f in range(0, 360, 45)}
+        east, south, west = summer[90][0], summer[180][0], summer[270][0]
+        assert east[0].hour in (5, 6) and west[1].hour in (20, 21)
+        assert east[0] < south[0] < west[0] and east[1] < south[1] < west[1]
+        assert window_sun(date(2026, 12, 21), 48.1, 13.66, 0) == ()  # im Winter keine Sonne im Norden
+        assert len(window_sun(date(2027, 3, 28), 48.1, 13.66, 180)) == 1  # Umstellung auf Sommerzeit
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
+async def test_sun_plans(world, monkeypatch):
+    from datetime import datetime, timedelta
+
+    from blindcontrol.sun import window_sun
+    m, c, dev = world
+    a, b, n = (m.add(x, f"127.0.8.{i}", 1, 1) for x, i in (("Ost", 2), ("West", 4), ("Ohne", 5)))
+    for x in (a, b, n):
+        dev[x["ip"]].up = dev[x["ip"]].down = 1
+        m.rt[x["id"]].pos = 100.0
+    plan = {"when": "sun", "days": list(range(7)), "all": True, "blinds": [], "pos": 40, "after": 100}
+    put = lambda p: c.put("/api/schedules", json={"schedules": p})
+    await c.put("/api/location", json=VIENNA)
+    assert (await put([plan])).status == 400  # noch keine Himmelsrichtung
+    assert (await c.patch("/api/blinds/" + a["id"], json={"facing": 91})).status == 400
+    await c.patch("/api/blinds/" + a["id"], json={"facing": 90})
+    await c.patch("/api/blinds/" + b["id"], json={"facing": 270})
+    assert (await put([plan | {"after": 101}])).status == 400
+    assert (await put([plan])).status == 200
+    st = await (await c.get("/api/state")).json()
+    assert [x["facing"] for x in st["blinds"]] == [90, 270, None] and st["blinds"][2]["sun"] == []
+    day = datetime(2027, 6, 21)
+    (e0, e1), = window_sun(day.date(), 48.21, 16.37, 90)
+    (w0, w1), = window_sun(day.date(), 48.21, 16.37, 270)
+    kinds = sorted((t, k, ids) for t, k, ids, _ in m.events(m.store.schedules[0], day))
+    assert kinds == sorted([(e0, "sun", [a["id"]]), (e1, "after", [a["id"]]), (w0, "sun", [b["id"]]), (w1, "after", [b["id"]])])
+
+    async def at(t):
+        m.last_check = t - timedelta(seconds=5)
+        await m.run_due(t)
+        await until(lambda: all(d.state == "stopped" for d in dev.values()))
+        await asyncio.sleep(0.8)  # die Abfrage bekommt das Ende der Fahrt mit
+    pos = lambda x: m.rt[x["id"]].pos
+    await at(e0)
+    assert abs(pos(a) - 40) < 12 and pos(b) == 100 and a["shade"] == 40
+    await at(e1)
+    assert pos(a) == 100 and "shade" not in a
+    # von Hand bewegt: bleibt, wie er ist
+    await at(w0)
+    await m.move(b["id"], "close")
+    await until(lambda: pos(b) == 0)
+    await at(w1)
+    assert pos(b) == 0
+    # schon weiter unten: Sonnenschutz hebt ihn nicht an und oeffnet spaeter nicht
+    await at(w0)
+    await at(w1)
+    assert pos(b) == 0
+    # "nicht frueher als" und gleichzeitig ein normales Oeffnen: der Sonnenschutz gewinnt
+    late = f"{e0 + timedelta(hours=1):%H:%M}"
+    assert (await put([plan | {"limit": late}, {"when": "time", "time": late, "days": list(range(7)), "all": True, "pos": 100}])).status == 200
+    await at(e0)
+    assert pos(a) == 100
+    await at(datetime.strptime(f"2027-06-21 {late}", "%Y-%m-%d %H:%M"))
+    assert abs(pos(a) - 40) < 12 and pos(n) == 100
+
+
+async def test_rotation_setting(world):
+    m, c, dev = world
+    assert (await c.put("/api/screen", json={"rotate": 45})).status == 400
+    assert (await c.put("/api/screen", json={"rotate": 90})).status == 200
+    await c.put("/api/screen", json={"mode": "clock", "after": 1})
+    assert Store(m.store.path.rsplit("/", 1)[0]).settings["screen"] == {"mode": "clock", "after": 1, "rotate": 90}
+
+
+def load_script(name):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(name, f"image/files/usr/local/lib/blindcontrol/{name}.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_boot_logo_and_rotation(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend("image/files/usr/local/lib/blindcontrol")
+    logo, drehen = load_script("logo"), load_script("drehen")
+    with open("server/web/logo.png", "rb") as f:
+        w, h, rows = logo.read_png(f.read())
+    assert w <= 1000 and len(rows) == h and all(len(r) == w for r in rows)
+    assert len({c for r in rows for c in r}) > 20
+    # Bild und Beruehrung muessen gleich drehen: Bildpunkt (x, y) zeigt, was die Beruehrung dort trifft
+    small = (3, 2, [[(v, u, 0) for u in range(3)] for v in range(2)])
+    for angle in ("0", "90", "180", "270"):
+        pw, ph, out = logo.turn(*small, angle)
+        a, b, c, d, e, f = map(int, drehen.MATRIX.get(angle, "1 0 0 0 1 0").split())
+        for y in range(ph):
+            for x in range(pw):
+                px, py = (x + 0.5) / pw, (y + 0.5) / ph
+                assert out[y][x] == (int((d * px + e * py + f) * 2), int((a * px + b * py + c) * 3), 0)
+    for wide, want in ((1920, w), (800, w // 2), (480, w // 2)):
+        assert logo.fit(w, h, rows, wide)[0] == want
+    w, h, rows = logo.fit(w, h, rows, 800)
+    for bits, size in ((32, 4), (16, 2)):
+        data = logo.paint((w, h, rows), 800, 480, bits, 800 * size + 64)
+        assert len(data) == 480 * (800 * size + 64)
+    with pytest.raises(ValueError):
+        logo.paint((w, h, rows), 320, 240, 32, 1280)
+    # gewaehlte Drehung schlaegt blindcontrol.txt, Unsinn in der Datei nicht
+    drehen.CHOICE = str(tmp_path / "drehung")
+    monkeypatch.setenv("BC_ROTATE", "180")
+    assert drehen.angle() == "180"
+    (tmp_path / "drehung").write_text("90")
+    assert drehen.angle() == "90"
+    (tmp_path / "drehung").write_text("quer")
+    assert drehen.angle() == "180"
+
+
+async def test_usb_backup(world, tmp_path, monkeypatch):
+    m, c, dev = world
+    u, stick = load_script("usb"), tmp_path / "stick"
+    stick.mkdir()
+    u.DIR, u.MNT = m.usb_dir, str(stick)
+    disks = []
+
+    def run(cmd, **kw):
+        class R:
+            returncode, stderr = 0, ""
+            stdout = json.dumps({"blockdevices": [{"name": "mmcblk0", "tran": None}] + disks})
+        return R
+    monkeypatch.setattr(u.subprocess, "run", run)
+
+    async def helper():
+        while True:
+            if (tmp_path / "usb/auftrag").exists():
+                u.main()
+            await asyncio.sleep(0.05)
+    t = asyncio.create_task(helper())
+    try:
+        b = m.add("Küche", "127.0.8.2", 21, 19)
+        await c.patch("/api/blinds/" + b["id"], json={"facing": 135})
+        assert "Kein USB-Stick" in (await job(m, c, "usb/save", {}))["error"]
+        disks.append({"tran": "usb", "children": [{"path": "/dev/sda1", "fstype": "ntfs", "mountpoint": None}]})
+        assert "FAT32" in (await job(m, c, "usb/save", {}))["error"]
+        disks[0]["children"].append({"path": "/dev/sda2", "fstype": "vfat", "label": "BCSTICK", "mountpoint": None})
+        assert "kein Backup" in (await job(m, c, "usb/restore", {}))["error"]
+        for _ in range(2):
+            j = await job(m, c, "usb/save", {})
+            assert not j["error"] and "abziehen" in j["text"], j
+        assert sorted(p.name for p in stick.iterdir()) == ["backup-alt.zip", "backup.zip"]
+        await c.delete("/api/blinds/" + b["id"], json={})
+        j = await job(m, c, "usb/restore", {})
+        assert not j["error"], j
+        assert [(x["name"], x["up"], x["facing"]) for x in m.store.blinds] == [("Küche", 21, 135)]
+        assert not (tmp_path / "usb/backup.zip").exists()  # enthaelt das Passwort
+    finally:
+        t.cancel()
+
+
 def make_zip(path, settings, files=()):
     import zipfile
     with zipfile.ZipFile(path, "w") as z:
@@ -485,7 +653,7 @@ async def test_backup_and_restore(world, tmp_path):
     m.store.save_hotspot("simulation")
     before = json.loads(json.dumps(m.store.dump())) | {"photos": m.photos.names()}
     r = await c.get("/api/backup")
-    assert "blindcontrol-backup-" in r.headers["Content-Disposition"]
+    assert "Arx-Backup-" in r.headers["Content-Disposition"]
     data = await r.read()
     assert json.loads(zipfile.ZipFile(io.BytesIO(data)).read("einstellungen.json"))["hotspot"]["passwort"] == "simulation"
 
@@ -496,8 +664,8 @@ async def test_backup_and_restore(world, tmp_path):
     assert await upload(m, c, data) == 200
     assert not m.job["error"], m.job
     now = m.store.dump()
-    assert [(x["id"], x["name"], x["ip"], x["up"], x["down"]) for x in now["blinds"]] == \
-           [(x["id"], x["name"], x["ip"], x["up"], x["down"]) for x in before["blinds"]]
+    assert [(x["id"], x["name"], x["ip"], x["up"], x["down"], x["facing"]) for x in now["blinds"]] == \
+           [(x["id"], x["name"], x["ip"], x["up"], x["down"], x["facing"]) for x in before["blinds"]]
     assert now["schedules"] == before["schedules"] and now["settings"] == before["settings"]
     assert m.photos.names() == before["photos"] and open(m.photos.path(before["photos"][0]), "rb").read() == pic
     await until(lambda: m.rt[b["id"]].online)

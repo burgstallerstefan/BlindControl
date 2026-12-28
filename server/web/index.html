@@ -4,8 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#e6edf1">
-<title>Rollläden</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect width='24' height='24' rx='6' fill='%230a5c8f'/><path d='M6 7h12M6 11h12M6 15h12' stroke='white' stroke-width='2' stroke-linecap='round'/></svg>">
+<title>Arx</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/icon-180.png">
+<link rel="manifest" href="/static/app.webmanifest">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -66,19 +68,21 @@
       <div class="group">
         <button class="item" id="do-place"><span><b>Standort</b><small id="place-text"></small></span><svg><use href="#i-next"/></svg></button>
         <button class="item" id="do-screen"><span><b>Sperrbildschirm</b><small id="screen-text"></small></span><svg><use href="#i-next"/></svg></button>
+        <button class="item" id="do-rotate"><span><b>Bildschirm drehen</b><small id="rotate-text"></small></span><svg><use href="#i-next"/></svg></button>
         <button class="item" id="do-net"><span><b>Internet</b><small id="net-text"></small></span><svg><use href="#i-next"/></svg></button>
         <button class="item" id="do-auto" role="switch"><span><b>Automatische Updates</b><small id="update-text"></small></span><i class="switch"></i></button>
         <button class="item" id="do-pass"><span><b>Hotspot-Passwort</b><small>Ändert es auch auf allen Shellys</small></span><svg><use href="#i-next"/></svg></button>
       </div>
 
-      <div class="no-kiosk">
-        <h2>Backup</h2>
-        <div class="group">
-          <a class="item" href="/api/backup" download><span><b>Backup speichern</b><small>Alles in einer Datei. Enthält das Hotspot-Passwort, also privat aufbewahren</small></span><svg><use href="#i-next"/></svg></a>
-          <button class="item" id="do-import"><span><b>Backup wiederherstellen</b><small>Ersetzt alle Einstellungen. Die alte Config.json geht auch</small></span><svg><use href="#i-next"/></svg></button>
-        </div>
-        <input type="file" id="file" accept=".zip,.json,application/zip,application/json" hidden>
+      <h2>Backup</h2>
+      <div class="group">
+        <button class="item" id="usb-save"><span><b>Auf USB-Stick sichern</b><small>Stick am Main-Pi anstecken. Enthält das Hotspot-Passwort, also privat aufbewahren</small></span><svg><use href="#i-next"/></svg></button>
+        <button class="item" id="usb-load"><span><b>Vom USB-Stick wiederherstellen</b><small>Ersetzt alle Einstellungen</small></span><svg><use href="#i-next"/></svg></button>
+        <a class="item no-kiosk" href="/api/backup" download><span><b>Backup herunterladen</b><small>Auf dieses Handy oder diesen PC</small></span><svg><use href="#i-next"/></svg></a>
+        <button class="item no-kiosk" id="do-import"><span><b>Backup hochladen</b><small>Ersetzt alle Einstellungen. Die alte Config.json geht auch</small></span><svg><use href="#i-next"/></svg></button>
       </div>
+        <input type="file" id="file" accept=".zip,.json,application/zip,application/json" hidden>
+      <img id="brand" src="/static/logo.svg" alt="arx software" width="220" height="16">
     </section>
   </main>
 </div>

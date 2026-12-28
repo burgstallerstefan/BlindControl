@@ -3,6 +3,7 @@ import asyncio
 import json
 import os
 import re
+import socket
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -12,8 +13,8 @@ import aiohttp
 from .shelly import Shelly, ShellyError
 from .backup import read_backup, restore_photos, write_backup
 from .screen import DELAYS, MODES, Photos, load_weather
-from .sun import PLACES, sun_times
-from .store import clean_time, new_blind, parse_import
+from .sun import PLACES, sun_times, window_sun
+from .store import clean_facing, clean_time, new_blind, parse_import
 from .wifi import WifiError
 
 START_GAP = 0.4  # Sekunden zwischen zwei Motorstarts
@@ -22,10 +23,22 @@ ACTIONS = {"open", "close", "stop"}
 SYNC_FLAG = "/run/systemd/timesync/synchronized"
 
 
+def own_address():
+    """Unter welchem Namen und welcher Adresse das Handy im Heimnetz die App findet."""
+    ip = ""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.0.2.1", 9))  # sendet nichts, waehlt nur die Verbindung nach aussen
+            ip = s.getsockname()[0]
+    except OSError:
+        pass  # keine Verbindung ins Heimnetz
+    return socket.gethostname().split(".")[0] + ".local", ip
+
+
 def clean_settings(d):
     """Einstellungen aus einem Backup; Unbekanntes und Ungueltiges faellt auf die Vorgabe zurueck."""
     out = {"location": None, "auto_update": d.get("auto_update") is not False, "repeater": False,
-           "screen": {"mode": "both", "after": 5}}
+           "screen": {"mode": "both", "after": 5, "rotate": None}}
     try:
         loc = d["location"]
         lat, lon = float(loc["lat"]), float(loc["lon"])
@@ -35,11 +48,13 @@ def clean_settings(d):
         pass
     screen = d.get("screen")
     if isinstance(screen, dict) and screen.get("mode") in MODES and screen.get("after") in DELAYS:
-        out["screen"] = {"mode": screen["mode"], "after": screen["after"]}
+        rotate = screen.get("rotate")
+        out["screen"] = {"mode": screen["mode"], "after": screen["after"], "rotate": rotate if rotate in ROTATIONS else None}
     return out
 
 
 MOVING = ("opening", "closing")
+ROTATIONS = (None, 0, 90, 180, 270)  # None: wie in blindcontrol.txt
 MEASURE_MAX = 120  # Sekunden
 
 
@@ -80,6 +95,7 @@ class Manager:
         self.repeater_seen = None  # letztes Lebenszeichen, monoton
         self.started = time.monotonic()
         self.photos = Photos(os.path.dirname(store.path))
+        self.usb_dir = os.path.join(os.path.dirname(store.path), "usb")
         self.weather = None
         self.weather_try = 0
         self.sched_task = None
@@ -131,14 +147,14 @@ class Manager:
         return self.s.clock_trusted or self.clock_set or os.path.exists(SYNC_FLAG)
 
     def snapshot(self):
-        blinds = []
+        blinds, now = [], datetime.now()
         for b in self.store.blinds:
             r = self.rt[b["id"]]
             blinds.append({k: b[k] for k in ("id", "name", "ip", "mac", "up", "down")} | {
+                "facing": b.get("facing"), "sun": self._sun_today(b, now),
                 "pos": None if r.pos is None else round(r.pos), "state": r.state,
                 "online": r.online, "profile": r.profile, "calibrated": r.calibrated,
                 "error": r.error})
-        now = datetime.now()
         return {"next": self.next_run(now), "sun": self.sun_info(now),
                 "repeater": self.repeater(),
                 "screen": self.store.settings["screen"], "photos": self.photos.names(), "weather": self.weather,
@@ -248,6 +264,7 @@ class Manager:
         r.seq += 1
         async with r.lock:
             r.measure = None
+            b.pop("shade", None)
             await self._ensure_cover(b, r)
             sh = self.shelly(b["ip"])
             await sh.rpc(method, {"id": 0} | (params or {}))
@@ -370,6 +387,8 @@ class Manager:
             b["name"] = name
         up, down = clean_time(data.get("up"), b["up"]), clean_time(data.get("down"), b["down"])
         changed = (up, down) != (b["up"], b["down"])
+        if "facing" in data:
+            b["facing"] = clean_facing(data["facing"])
         b["up"], b["down"] = up, down
         b["sync"] = b.get("sync") or changed  # die naechste Abfrage uebertraegt sie
         self.store.save()
@@ -468,6 +487,43 @@ class Manager:
         self.weather, self.weather_try = None, 0
         self.notify()
         return new["hotspot"]
+
+    async def _usb(self, order):
+        """bc-usb.service (root) haengt den Stick ein, kopiert und schreibt das Ergebnis."""
+        d = self.usb_dir
+        for name in ("ergebnis", "auftrag"):
+            if os.path.exists(f"{d}/{name}"):
+                os.remove(f"{d}/{name}")
+        with open(f"{d}/auftrag.neu", "w", encoding="utf-8") as f:
+            f.write(order)
+        os.replace(f"{d}/auftrag.neu", f"{d}/auftrag")
+        for _ in range(600):
+            if os.path.exists(f"{d}/ergebnis"):
+                with open(f"{d}/ergebnis", encoding="utf-8") as f:
+                    error = f.read().strip()
+                if error:
+                    raise ValueError(error)
+                return
+            await asyncio.sleep(0.2)
+        raise ValueError("Der USB-Stick antwortet nicht")
+
+    async def job_usb_save(self):
+        self.say("Speichere das Backup auf den USB-Stick …")
+        os.makedirs(self.usb_dir, exist_ok=True)
+        path = self.usb_dir + "/backup.zip"
+        try:
+            await asyncio.to_thread(self.backup, path)
+            await self._usb("save")
+        finally:
+            if os.path.exists(path):
+                os.remove(path)
+        self.say("Backup gespeichert. Du kannst den Stick jetzt abziehen")
+
+    async def job_usb_restore(self):
+        self.say("Lese das Backup vom USB-Stick …")
+        os.makedirs(self.usb_dir, exist_ok=True)
+        await self._usb("load")
+        await self.job_restore(self.usb_dir + "/backup.zip")
 
     async def job_restore(self, path):
         try:
@@ -698,7 +754,7 @@ class Manager:
             blinds = [i for i in it.get("blinds", []) if i in ids]
             everyone = bool(it.get("all"))
             t, limit, offset = str(it.get("time") or ""), it.get("limit") or None, int(it.get("offset") or 0)
-            if when not in ("time", "sunrise", "sunset"):
+            if when not in ("time", "sunrise", "sunset", "sun"):
                 raise ValueError("Unbekannter Auslöser")
             if when == "time":
                 limit, offset = None, 0
@@ -713,12 +769,17 @@ class Manager:
             if not everyone and not blinds:
                 raise ValueError("Bitte mindestens einen Rollladen wählen")
             pos = int(it.get("pos", 0))
-            if not 0 <= pos <= 100:
+            after = it.get("after") if when == "sun" else None
+            if not 0 <= pos <= 100 or after is not None and not 0 <= int(after) <= 100:
                 raise ValueError("Ungültige Position")
+            if when == "sun":
+                offset = 0
+                if not any(b.get("facing") is not None and (everyone or b["id"] in blinds) for b in self.store.blinds):
+                    raise ValueError("Bitte zuerst bei den Fenstern die Himmelsrichtung einstellen")
             out.append({"when": when, "time": t if when == "time" else "", "offset": offset, "limit": limit,
                         "days": days, "all": everyone, "blinds": [] if everyone else blinds,
-                        "pos": pos, "on": bool(it.get("on", True))})
-        order = {"sunrise": "06:00", "sunset": "18:00"}
+                        "pos": pos, "after": None if after is None else int(after), "on": bool(it.get("on", True))})
+        order = {"sunrise": "06:00", "sunset": "18:00", "sun": "12:00"}
         self.store.schedules = sorted(out, key=lambda s: s["time"] or order[s["when"]])
         self.store.save()
         self.notify()
@@ -748,7 +809,7 @@ class Manager:
         if when == "time":
             return clock(sch["time"])
         loc = self.store.settings["location"]
-        if not loc:
+        if not loc or when == "sun":
             return None
         t = sun_times(midnight.date(), loc["lat"], loc["lon"])[when == "sunset"]
         if t is None:
@@ -758,22 +819,53 @@ class Manager:
             t = (max if when == "sunrise" else min)(t, clock(sch["limit"]))
         return t
 
+    def _sun_spans(self, b, day):
+        loc = self.store.settings["location"]
+        if not loc or b.get("facing") is None:
+            return ()
+        return window_sun(day.date() if isinstance(day, datetime) else day, loc["lat"], loc["lon"], b["facing"])
+
+    def _sun_today(self, b, now):
+        return [f"{x:%H:%M}–{y:%H:%M}" for x, y in self._sun_spans(b, now)]
+
+    def events(self, sch, day):
+        """Alle Fahrten eines Zeitplans an einem Tag: (Zeit, Art, Fenster, Position)."""
+        ids = [b["id"] for b in self.store.blinds] if sch["all"] else list(sch["blinds"])
+        if sch.get("when") != "sun":
+            t = self.fires_at(sch, day)
+            return [(t, "plan", ids, sch["pos"])] if t else []
+        if not sch["on"] or day.weekday() not in sch["days"]:
+            return []
+        found = {}
+        for b in self.store.blinds:
+            if b["id"] not in ids:
+                continue
+            for start, end in self._sun_spans(b, day):
+                if sch.get("limit"):  # nicht frueher als
+                    start = max(start, start.replace(hour=int(sch["limit"][:2]), minute=int(sch["limit"][3:])))
+                if start >= end:
+                    continue
+                found.setdefault((start, "sun", sch["pos"]), []).append(b["id"])
+                if sch.get("after") is not None:
+                    found.setdefault((end, "after", sch["after"]), []).append(b["id"])
+        return [(t, kind, who, pos) for (t, kind, pos), who in found.items()]
+
     def _today(self, sch, now):
-        t = self.fires_at(sch | {"on": True, "days": range(7)}, now)
-        return t.strftime("%H:%M") if t else ""
+        times = [e[0] for e in self.events(sch | {"on": True, "days": range(7)}, now) if e[1] != "after"]
+        return min(times).strftime("%H:%M") if times else ""
 
     def next_run(self, now):
-        best = None
+        shaded = {b["id"] for b in self.store.blinds if "shade" in b}
         for add in range(8):
-            for sch in self.store.schedules:
-                t = self.fires_at(sch, now + timedelta(days=add))
-                if t and t > now and (best is None or t < best[0]):
-                    best = (t, sch)
+            best = min((e for sch in self.store.schedules for e in self.events(sch, now + timedelta(days=add))
+                        if e[0] > now and (e[1] != "after" or shaded & set(e[2]))),
+                       key=lambda e: e[0], default=None)
             if best:
                 names = {b["id"]: b["name"] for b in self.store.blinds}
                 return {"time": best[0].strftime("%H:%M"), "day": best[0].strftime("%Y-%m-%d"), "in_days": add,
-                        "pos": best[1]["pos"], "who": "alle" if best[1]["all"] else
-                        ", ".join(names.get(i, "?") for i in best[1]["blinds"])}
+                        "pos": best[3], "who": "alle" if len(best[2]) == len(names) else
+                        f"{len(best[2])} Rollläden" if len(best[2]) > 2 else
+                        ", ".join(names.get(i, "?") for i in best[2])}
         return None
 
     def sun_info(self, now):
@@ -819,13 +911,30 @@ class Manager:
         if last is None or not timedelta(0) <= now - last <= timedelta(minutes=10):
             last = now - timedelta(minutes=2)  # Start oder Zeitsprung
         self.last_check = now
-        due = [(t, s) for s in self.store.schedules
-               for t in [self.fires_at(s, now), self.fires_at(s, last) if last.date() != now.date() else None]
-               if t and last < t <= now]
-        for t, s in sorted(due, key=lambda x: x[0]):
-            ids = [b["id"] for b in self.store.blinds] if s["all"] else list(s["blinds"])
-            for f in await self.drive_many(ids, self.move_to, s["pos"]):
+        days = [now] + ([last] if last.date() != now.date() else [])
+        due = [e for s in self.store.schedules for d in days for e in self.events(s, d) if last < e[0] <= now]
+        # Zur selben Zeit gilt der Sonnenschutz, sonst wuerde "Oeffnen um 7" ihn gleich wieder aufheben
+        for t, kind, ids, pos in sorted(due, key=lambda e: (e[0], ("after", "plan", "sun").index(e[1]))):
+            func = {"plan": self.move_to, "sun": self._shade, "after": self._unshade}[kind]
+            for f in await self.drive_many(ids, func, pos):
                 print(f"Zeitplan {t:%H:%M}: {f}", flush=True)
+
+    async def _shade(self, bid, pos):
+        """Die Sonne scheint aufs Fenster. Teilweise schliessen hebt einen schon tieferen Rollladen nicht an."""
+        b, r = self.get(bid), self.rt[bid]
+        if pos < 100 and r.pos is not None and r.pos <= pos:
+            return
+        await self.move_to(bid, pos)
+        b["shade"] = pos  # jede andere Fahrt loescht das wieder
+        self.store.save()
+
+    async def _unshade(self, bid, pos):
+        """Die Sonne ist weg: nur zurueck, wenn seither niemand diesen Rollladen bewegt hat."""
+        b, r = self.get(bid), self.rt[bid]
+        shade = b.pop("shade", None)
+        self.store.save()
+        if shade is not None and (r.pos is None or abs(r.pos - shade) <= 10):
+            await self.move_to(bid, pos)
 
     # ---------- Internet ----------
     async def refresh_net(self):
@@ -838,6 +947,7 @@ class Manager:
                 net["ssid"] = json.load(f)["ssid"]
         except (OSError, ValueError, KeyError):
             net["ssid"] = ""
+        net["host"], net["ip"] = own_address()
         if net != self.net:
             self.net = net
             self.notify()
@@ -866,9 +976,10 @@ class Manager:
     def set_screen(self, d):
         cur = self.store.settings["screen"]
         mode, after = d.get("mode", cur["mode"]), d.get("after", cur["after"])
-        if mode not in MODES or after not in DELAYS:
+        rotate = d.get("rotate", cur.get("rotate"))
+        if mode not in MODES or after not in DELAYS or rotate not in ROTATIONS:
             raise ValueError("Ungültige Einstellung")
-        self.store.settings["screen"] = {"mode": mode, "after": after}
+        self.store.settings["screen"] = {"mode": mode, "after": after, "rotate": rotate}
         self.store.save()
         self.weather_try = 0
         self.notify()

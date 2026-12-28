@@ -10,7 +10,7 @@ import sys
 
 BOOT = os.environ.get("BC_BOOT", "/boot/firmware")
 ROOT = os.environ.get("BC_ROOT", "")
-DEFAULTS = {"rolle": "server", "hotspot_name": "ShellyAP", "hotspot_passwort": "",
+DEFAULTS = {"name": "arx-home", "rolle": "server", "hotspot_name": "ShellyAP", "hotspot_passwort": "",
             "hotspot_ip": "192.168.8.1", "hotspot_kanal": "6", "wlan_land": "AT",
             "server_ip": "192.168.10.2", "anzeige_ip": "192.168.10.3", "drehung": "0",
             "ssh_passwort": "", "automatisch": ""}
@@ -29,6 +29,7 @@ def is_ip(v):
 
 
 CHECKS = {
+    "name": lambda v: re.fullmatch("[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?", v),
     "rolle": lambda v: v in ("server", "anzeige", "installer"),
     "automatisch": lambda v: v in ("", "server", "anzeige"),
     "hotspot_name": lambda v: 1 <= len(v.encode()) <= 32,
@@ -201,7 +202,7 @@ ssid={keyfile(ssid).replace(';', chr(92) + ';')}
         "BC_HOTSPOT_IP": c["hotspot_ip"], "BC_SCAN_NETS": nets,
         "BC_IMPORT": "/run/blindcontrol/import.json", "BC_SERVER": "127.0.0.1" if installer else c["server_ip"],
         "BC_AUTO": c["automatisch"] if installer else "",
-        "BC_ROTATE": "-r " * (int(c["drehung"]) // 90)}.items()), 0o600)
+        "BC_ROTATE": c["drehung"]}.items()), 0o600)
     try:  # die Boot-Partition ist nur fuer root lesbar
         with open(f"{BOOT}/import.json", encoding="utf-8-sig") as f:
             write("/run/blindcontrol/import.json", f.read())
@@ -211,7 +212,8 @@ ssid={keyfile(ssid).replace(';', chr(92) + ';')}
     if ROOT:
         return
 
-    name = "blindcontrol" if server else "blindcontrol-" + c["rolle"]
+    name = c["name"] if server else f"{c['name']}-{c['rolle']}"
+    write("/etc/hosts", f"127.0.0.1 localhost\n127.0.1.1 {name}\n::1 localhost ip6-localhost ip6-loopback\n")
     write("/etc/hostname", name + "\n")
     subprocess.run(["hostname", name])
     subprocess.run(["iw", "reg", "set", c["wlan_land"]])
