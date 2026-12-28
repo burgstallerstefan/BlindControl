@@ -1,7 +1,8 @@
 [Unit]
 Description=BlindControl Installer
 After=bc-setup.service
-Requires=bc-setup.service
+# Bewusst kein Requires: Beim Abziehen des Sticks endet bc-setup, der Installer muss dann noch neu starten
+Wants=bc-setup.service
 ConditionPathExists=/run/blindcontrol/rolle-installer
 
 [Service]

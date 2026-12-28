@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 """Installiert das laufende System vom USB-Stick auf die SD-Karte."""
+import ctypes
 import glob
 import hashlib
 import json
@@ -238,7 +239,9 @@ def start(role):
 
 
 def reboot_when_removed():
-    trigger = open("/proc/sysrq-trigger", "w")  # vorab oeffnen, danach fehlt der Stick
+    # Danach fehlt der Stick: alles Noetige vorab oeffnen und im Speicher festhalten
+    trigger = open("/proc/sysrq-trigger", "w")
+    ctypes.CDLL(None).mlockall(3)
     while os.path.exists("/sys/block/" + STICK):
         time.sleep(1)
     time.sleep(1)
