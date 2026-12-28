@@ -33,7 +33,7 @@ document.querySelectorAll("[data-r]").forEach(b=>b.disabled=!ok);$("yes").disabl
 $("q").textContent=N[role]+" installieren?";$("qt").textContent="Alles auf der SD-Karte"+(c?" ("+String(c.gb).replace(".",",")+" GB)":"")+" wird gelöscht. "+(role==="server"?" Womit soll die Main Application starten?":"");
 $("bar").style.width=S.percent+"%";$("txt").textContent=S.text;$("err").textContent=S.error;
 $("kept").textContent="Dieser Pi ist jetzt: "+N[S.role]+"."+(S.kept&&S.kept.length?" Übernommen: "+S.kept.join(", ")+".":"")}
-const SRC={card:["Bisherige Einstellungen behalten","Von der eingesteckten SD-Karte gesichert"],backup:["Backup vom Stick nehmen","Rollläden, Zeiten, Fotos und Hotspot-Passwort"],empty:["Leer starten","Frisches System ohne Daten"]};let source="empty";
+const SRC={card:["Bisherige Einstellungen behalten","Zuletzt von einer SD-Karte auf den Stick gesichert"],backup:["Backup vom Stick nehmen","Rollläden, Zeiten, Fotos und Hotspot-Passwort"],empty:["Leer starten","Frisches System ohne Daten"]};let source="empty";
 async function choose(){let list=[];if(role==="server")try{list=(await(await fetch("/api/check",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"})).json()).sources}catch{}
 source=list[0]||"empty";const all=role==="server"?[...list,"empty"]:[];
 $("src").replaceChildren(...all.map(k=>{const b=document.createElement("button"),t=document.createElement("b"),u=document.createElement("span");t.textContent=SRC[k][0];u.textContent=SRC[k][1];b.append(t,u);b.className=k===source?"on":"";b.onclick=()=>{source=k;[...$("src").children].forEach(x=>x.className=x===b?"on":"")};return b}));ask=true;draw()}
