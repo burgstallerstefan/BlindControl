@@ -87,31 +87,32 @@ function show(v) {
 document.querySelectorAll("[data-view]").forEach(b => b.onclick = () => show(b.dataset.view));
 
 /* ---------- Sperrbildschirm (nur am Touchscreen) ---------- */
-const lock = $("#lock"), MODES = { both: "Fotos und Wetter", photos: "Nur Fotos", weather: "Nur Wetter", clock: "Nur Uhr", black: "Bildschirm schwarz" };
-let touched = Date.now(), photoNo = -1, photoT;
-function nextPhoto() {
-  const list = ["both", "photos"].includes(S.screen.mode) && S.sun.sky !== "night" ? S.photos : [];
-  lock.classList.toggle("photo", list.length > 0);
+const lock = $("#lock"), MODES = { both: "Fotos und Wetter im Wechsel", photos: "Nur Fotos", weather: "Nur Wetter", clock: "Nur Uhr", black: "Bildschirm schwarz" };
+let touched = Date.now(), photoNo = -1, photoT, photoTurn = false;
+/* Abwechselnd: ein Foto mit kleiner Uhr, dann die grosse Uhr mit Wetter, dann das naechste Foto */
+function nextSlide() {
+  clearTimeout(photoT);
+  const m = S.screen.mode, list = ["both", "photos"].includes(m) && S.sun.sky !== "night" ? S.photos : [];
+  photoTurn = list.length > 0 && (m === "photos" || !photoTurn);
+  photoT = setTimeout(nextSlide, photoTurn ? 20000 : 12000);
   const [a, b] = [...lock.querySelectorAll(".slide")].sort((x, y) => x.classList.contains("on") - y.classList.contains("on"));
-  if (!list.length) { a.classList.remove("on"); b.classList.remove("on"); lock.classList.remove("side"); return; }
+  if (!photoTurn) { a.classList.remove("on"); b.classList.remove("on"); lock.classList.remove("photo"); return; }
   photoNo = (photoNo + 1) % list.length;
   const img = $("img", a);
   img.onload = () => {
-    const ratio = img.naturalWidth / img.naturalHeight, tall = ratio < 1 && innerWidth > innerHeight;
     // stark verkleinert als weicher Hintergrund, viel billiger als ein Weichzeichner
     $("canvas", a).getContext("2d").drawImage(img, 0, 0, 24, 14);
-    a.classList.toggle("tall", tall); lock.classList.toggle("side", tall);
-    lock.style.setProperty("--pw", Math.round(innerHeight * ratio) + "px");
-    a.classList.add("on"); b.classList.remove("on");
+    a.classList.toggle("tall", img.naturalWidth < img.naturalHeight && innerWidth > innerHeight);
+    a.classList.add("on"); b.classList.remove("on"); lock.classList.add("photo");
   };
   img.src = "/api/photos/" + list[photoNo];
 }
 function lockOn() {
   if (!lock.hidden || !S) return;
-  dlg.close(); show("home"); lock.hidden = false;
-  drawLock(); nextPhoto(); photoT = setInterval(nextPhoto, 30000);
+  dlg.close(); show("home"); lock.hidden = false; photoTurn = false;
+  drawLock(); nextSlide();
 }
-function lockOff() { lock.hidden = true; clearInterval(photoT); touched = Date.now(); }
+function lockOff() { lock.hidden = true; clearTimeout(photoT); touched = Date.now(); }
 function drawLock() {
   if (lock.hidden) return;
   const m = S.screen.mode, w = ["both", "weather"].includes(m) && S.weather;

@@ -129,36 +129,29 @@ dialog>form>.end{position:sticky;bottom:-22px;background:var(--panel);margin:8px
 .step button{width:58px;min-height:54px;padding:0;font-size:1.4rem}
 .step .words{font-size:1.1rem;flex:1;text-align:center;line-height:1.3}
 .step .words small{display:block;color:var(--muted);font-weight:400;font-size:.92rem}
-#lock{position:fixed;inset:0;z-index:100;background:linear-gradient(150deg,#0f1b2e,#28476b);color:#fff;overflow:hidden;cursor:pointer}
+#lock{position:fixed;inset:0;z-index:100;background:var(--sky);color:var(--sky-text);overflow:hidden;cursor:pointer}
 #lock .slide{position:absolute;inset:0;opacity:0;transition:opacity 1.2s}
 #lock .slide.on{opacity:1}
 #lock .slide>*{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 35%}
 #lock canvas{filter:brightness(.45)}
-#lock .tall img{object-fit:contain;object-position:100% 50%}
-#lock .veil{position:absolute;inset:0;background:linear-gradient(#0000 35%,#000b);opacity:0}
-#lock.photo .veil{opacity:1}
+#lock .tall img{object-fit:contain;object-position:50% 50%}
+#lock .veil{position:absolute;inset:0;background:linear-gradient(20deg,#0009,#0000 35%);opacity:0}
+#lock.photo .veil{opacity:1}#lock.photo,#lock.night,#lock.black{color:#fff}
 #lock .face{position:absolute;inset:0;padding:5vh 5vw;display:flex;flex-wrap:wrap;align-items:flex-end;align-content:flex-end;gap:14px 5vw;transition:transform 2s}
 #lock-time{font-size:clamp(5rem,23vh,12rem);line-height:.95;font-weight:600;letter-spacing:-.04em;font-variant-numeric:tabular-nums}
 #lock-date{font-size:1.4rem;margin-top:6px}
-#lock-weather{display:flex;align-items:center;gap:26px;margin-left:auto}
+#lock-weather{display:flex;align-items:center;gap:34px}
 #lock-weather .nowt{display:flex;align-items:center;gap:12px;font-size:3rem;font-weight:600;letter-spacing:-.02em}
 #lock-weather .nowt svg{width:60px;height:60px;stroke-width:1.6}
 #lock-weather .d{text-align:center;font-size:1rem}
 #lock-weather .d svg{display:block;margin:3px auto;width:30px;height:30px}
-#lock-next{flex-basis:100%;font-size:1.1rem}
+#lock-next{font-size:1.25rem}
 #lock.night{background:#000}
 #lock.night .face{opacity:.5}
-#lock.photo:not(.side) .veil{background:linear-gradient(#0000 62%,#000c 88%)}
-#lock.photo:not(.side) .face{padding:3vh 3vw;gap:4px 4vw;align-items:center}
-#lock.photo:not(.side) .face>div:first-child{display:flex;align-items:baseline;gap:20px}
-#lock.photo:not(.side) #lock-time{font-size:13vh}
-#lock.photo:not(.side) #lock-weather{gap:18px}
-#lock.photo:not(.side) .nowt{font-size:2rem}#lock.photo:not(.side) .nowt svg{width:40px;height:40px}
-#lock.side .veil{opacity:0}
-#lock.side .face{right:auto;width:calc(100vw - var(--pw));flex-direction:column;flex-wrap:nowrap;align-items:flex-start;justify-content:center;gap:4vh;padding:4vh 3vw 4vh 4vw}
-#lock.side #lock-time{font-size:min(23vh,calc((100vw - var(--pw))*.29))}
-#lock.side #lock-weather{margin:0;gap:20px;flex-wrap:wrap}
-#lock.side #lock-next{flex-basis:auto}
+#lock .face{flex-direction:column;flex-wrap:nowrap;align-items:flex-start;justify-content:center;gap:5vh;padding:5vh 7vw}
+#lock.photo .face{justify-content:flex-end;padding:3.5vh 3vw}
+#lock.photo #lock-time{font-size:3rem;letter-spacing:-.03em;text-shadow:0 1px 10px #000a}
+#lock.photo #lock-date,#lock.photo #lock-weather,#lock.photo #lock-next{display:none}
 #lock.night .slide,#lock.night .veil{display:none}
 #lock.black .face{display:none}#lock.black{background:#000}
 .photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px;margin-bottom:14px}
