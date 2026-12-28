@@ -53,6 +53,11 @@ Aktualisiert wird die Anwendung, nicht das Linux darunter. Dafür den Installer 
 
 Das Repo muss öffentlich lesbar bleiben, sonst finden die Pis die Updates nicht. Wer auf `main` schreiben darf, bestimmt, was auf den Pis läuft.
 
+## Vor der Inbetriebnahme zu klären
+
+- [ ] **Wie sind die Wandtaster verkabelt?** Richtig ist: Taster an die Eingänge S1 und S2 des Shelly, nur der Shelly schaltet den Motor. Dann verriegelt er beide Richtungen, und die Anzeige bekommt jede Fahrt mit. Hängen die Taster direkt am Motor, können Taster und Shelly gleichzeitig verschiedene Richtungen einschalten. Das kann den Motor zerstören. In diesem Fall die Steuerung nicht verwenden, bis eine Elektrofachkraft umverdrahtet hat.
+- [ ] **Taster (federt zurück) oder Schalter (rastet ein)?** Davon hängt die Einstellung der Shelly-Eingänge ab. Nach „Alle umstellen“ an einem Fenster prüfen.
+
 ## Am PC testen
 
 ```
