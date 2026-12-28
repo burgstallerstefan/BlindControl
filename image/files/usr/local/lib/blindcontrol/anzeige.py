@@ -8,7 +8,7 @@ import gi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("WebKit2", "4.1")
-from gi.repository import GLib, Gtk, WebKit2  # noqa: E402
+from gi.repository import Gdk, GLib, Gtk, WebKit2  # noqa: E402
 
 import drehen  # noqa: E402
 
@@ -73,6 +73,8 @@ content = WebKit2.UserContentManager()
 content.connect("script-message-received::drehung", wish)
 content.register_script_message_handler("drehung")
 view = WebKit2.WebView(web_context=ctx, user_content_manager=content)
+dark = Gdk.RGBA(15 / 255, 23 / 255, 32 / 255, 1)  # kein weisses Aufblitzen, bis die Seite da ist
+view.set_background_color(dark)
 view.get_settings().set_enable_write_console_messages_to_stdout(True)
 
 
@@ -86,6 +88,9 @@ view.connect("web-process-terminated", restart)
 view.connect("load-failed", restart)
 win = Gtk.Window()
 win.connect("destroy", Gtk.main_quit)
+css = Gtk.CssProvider()
+css.load_from_data(b"window{background:#0f1720}")
+win.get_style_context().add_provider(css, Gtk.STYLE_PROVIDER_PRIORITY_USER)
 win.add(view)
 win.fullscreen()
 win.show_all()
