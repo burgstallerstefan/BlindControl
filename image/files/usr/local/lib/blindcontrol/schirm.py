@@ -4,6 +4,7 @@ Er nimmt dann 1024 x 768 an, und rechts und unten fehlt ein Stueck. Fuer sie wir
 800x480.bin hinterlegt. Bildschirme mit eigener Kennung bleiben unberuehrt.
 """
 import glob
+import os
 
 EDID = "arx/800x480.bin"  # unter /usr/lib/firmware
 SIZE = 800, 480
@@ -25,7 +26,7 @@ def small():
             if read(port + "/status").strip() != b"connected" or read(port + "/edid"):
                 continue
             with open(PARAM, "w", encoding="ascii") as f:
-                f.write(port.split("-", 1)[1] + ":" + EDID)
+                f.write(os.path.basename(port).split("-", 1)[1] + ":" + EDID)
             with open(port + "/status", "w", encoding="ascii") as f:
                 f.write("detect")  # Aufloesungen neu einlesen
             return SIZE
