@@ -55,7 +55,7 @@ class Store:
         self.internet_path = os.path.join(directory, "internet.json")
         self.blinds = []
         self.schedules = []
-        self.settings = {"location": None, "auto_update": True}
+        self.settings = {"location": None, "auto_update": True, "screen": {"mode": "both", "after": 5}}
         self.load()
 
     def load(self):

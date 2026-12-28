@@ -99,6 +99,8 @@ printf 'label: dos\nstart=4MiB, size=%sMiB, type=c, bootable\nstart=%sMiB, size=
 PW=${HOTSPOT_PASSWORT:-} python3 -c 'import os,sys
 sys.stdout.write(sys.stdin.read().replace("@PASSWORT@", os.environ["PW"]).replace("\n", "\r\n"))' \
   < image/boot/blindcontrol.txt > "$BOOT/blindcontrol.txt"
+# Eigene Fotos fuer den Sperrbildschirm: FOTOS=/ordner (nur fuer private Images)
+rm -rf "$BOOT/fotos"; [ -z "${FOTOS:-}" ] || { mkdir "$BOOT/fotos"; cp "$FOTOS"/*.jpg "$BOOT/fotos/"; }
 FAT=$WORK/boot.vfat
 rm -f "$FAT"; truncate -s ${BOOT_MB}M "$FAT"
 mkfs.vfat -F 32 -n BCSTICK "$FAT" >/dev/null

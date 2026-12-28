@@ -13,6 +13,7 @@ class Settings:
         self.wifi_iface = env.get("BC_WIFI_IFACE", "shelly0")
         self.internet_iface = env.get("BC_INTERNET_IFACE", "internet0")
         self.update_state = env.get("BC_UPDATE_STATE", "/var/lib/blindcontrol-update/status.json")
+        self.weather_url = env.get("BC_WEATHER_URL", "https://api.open-meteo.com/v1/forecast")
         self.hotspot_con = env.get("BC_HOTSPOT_CON", "blindcontrol-hotspot")
         self.hotspot_ssid = env.get("BC_HOTSPOT_SSID", "ShellyAP")
         self.hotspot_password = ""  # steht nur auf dem Geraet, siehe Store.load_hotspot

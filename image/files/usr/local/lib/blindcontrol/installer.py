@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Installiert das laufende System vom USB-Stick auf die SD-Karte."""
 import glob
+import hashlib
 import json
 import os
 import shutil
@@ -67,6 +68,11 @@ def rescue(dev):
             for name in ("blindcontrol.json", "hotspot.json", "internet.json"):
                 if os.path.exists(f"{new}/{name}"):
                     shutil.copyfile(f"{new}/{name}", f"{SAVE}/{name}")
+            for p in sorted(glob.glob(new + "/fotos/*.jpg")):
+                if shutil.disk_usage(SAVE).free < 20 * 2**20:
+                    break  # der Stick ist klein, lieber einzelne Fotos verlieren
+                os.makedirs(SAVE + "/fotos", exist_ok=True)
+                shutil.copyfile(p, f"{SAVE}/fotos/{os.path.basename(p)}")
             old = [p for pat in ("home/*/BlindControl", "home/*/blindcontrol", "BlindControl", ".")
                    for p in glob.glob(f"{mnt}/{pat}/Config.json")]
             for p in old:
@@ -142,7 +148,7 @@ def install(role):
         os.makedirs(dst + BOOT, exist_ok=True)
         run("mount", disk + "p1", dst + BOOT)
         for name in os.listdir(BOOT):
-            if name in ("sicherung", "import.json", "blindcontrol.txt", "System Volume Information"):
+            if name in ("sicherung", "fotos", "import.json", "blindcontrol.txt", "System Volume Information"):
                 continue
             s, d = f"{BOOT}/{name}", f"{dst}{BOOT}/{name}"
             shutil.copytree(s, d) if os.path.isdir(s) else shutil.copyfile(s, d)
@@ -186,10 +192,19 @@ def take_over(dst):
         with open(os.open(data + "/hotspot.json", os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
             json.dump(d, f)
         kept.append("Hotspot-Passwort")
+    if not os.path.exists(SAVE + "/blindcontrol.json"):  # Startfotos vom Stick nur bei Neueinrichtung
+        for p in sorted(glob.glob(BOOT + "/fotos/*")):
+            raw = open(p, "rb").read(3 * 2**20 + 1) if os.path.isfile(p) else b""
+            if raw.startswith(b"\xff\xd8\xff") and len(raw) <= 3 * 2**20:
+                os.makedirs(data + "/fotos", exist_ok=True)
+                with open(f"{data}/fotos/{hashlib.sha256(raw).hexdigest()[:16]}.jpg", "wb") as f:
+                    f.write(raw)
     if os.path.exists(SAVE + "/internet.json"):
         shutil.copyfile(SAVE + "/internet.json", data + "/internet.json")
         os.chmod(data + "/internet.json", 0o600)
         kept.append("Internet-WLAN")
+    if os.path.isdir(SAVE + "/fotos"):
+        shutil.copytree(SAVE + "/fotos", data + "/fotos", dirs_exist_ok=True)
     if os.path.exists(SAVE + "/blindcontrol.json"):
         shutil.copyfile(SAVE + "/blindcontrol.json", data + "/blindcontrol.json")
         kept.append("Rollläden und Zeitpläne")
@@ -199,6 +214,8 @@ def take_over(dst):
                 shutil.copyfile(p, f"{dst}{BOOT}/import.json")
                 kept.append("Rollladen-Liste")
                 break
+    if glob.glob(data + "/fotos/*.jpg"):
+        kept.append("Fotos")
     return kept
 
 

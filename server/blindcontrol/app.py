@@ -1,5 +1,7 @@
 """HTTP-Schnittstelle und Auslieferung der Oberflaeche."""
 import asyncio
+import os
+import base64
 import json
 import re
 from pathlib import Path
@@ -245,6 +247,36 @@ async def location(request):
     return ok()
 
 
+@routes.put("/api/screen")
+async def screen(request):
+    request.app[MGR].set_screen(await body(request))
+    return ok()
+
+
+@routes.post("/api/photos")
+async def photo_add(request):
+    m = request.app[MGR]
+    m.photos.add(base64.b64decode(str((await body(request)).get("jpeg") or "")))
+    m.notify()
+    return ok()
+
+
+@routes.get("/api/photos/{name}")
+async def photo(request):
+    path = request.app[MGR].photos.path(request.match_info["name"])
+    if not os.path.exists(path):
+        raise web.HTTPNotFound()
+    return web.FileResponse(path, headers={"Content-Type": "image/jpeg", "Cache-Control": "private, max-age=604800"})
+
+
+@routes.delete("/api/photos/{name}")
+async def photo_remove(request):
+    m = request.app[MGR]
+    m.photos.remove(request.match_info["name"])
+    m.notify()
+    return ok()
+
+
 @routes.put("/api/auto-update")
 async def auto_update(request):
     request.app[MGR].set_auto_update((await body(request))["on"])
@@ -281,7 +313,7 @@ async def clock(request):
 
 
 def make_app(manager):
-    app = web.Application(middlewares=[guard], client_max_size=2**20)
+    app = web.Application(middlewares=[guard], client_max_size=5 * 2**20)
     app[MGR] = manager
     app[CLOSING] = asyncio.Event()
 

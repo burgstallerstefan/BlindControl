@@ -328,6 +328,51 @@ async def test_copy_times(world):
     assert [(q["up"], q["down"]) for q in (a, b, x)] == [(22.5, 19), (22.5, 19), (31, 31)]
 
 
+async def test_screen_photos_weather(world):
+    import base64
+    from aiohttp import web
+    m, c, dev = world
+    seen = []
+
+    async def meteo(request):
+        seen.append(dict(request.query))
+        return web.json_response({"current": {"temperature_2m": 3.6, "weather_code": 71}, "daily": {
+            "time": ["2026-12-28", "2026-12-29"], "weather_code": [71, 0],
+            "temperature_2m_max": [4.2, 6.5], "temperature_2m_min": [-1.6, 0]}})
+    fake = web.Application()
+    fake.router.add_get("/", meteo)
+    srv = TestServer(fake)
+    await srv.start_server()
+    m.s.weather_url = str(srv.make_url("/"))
+    await m.update_weather()
+    assert not seen  # ohne Standort keine Anfrage
+    await c.put("/api/location", json=VIENNA)
+    await m.update_weather()
+    s = await (await c.get("/api/state")).json()
+    assert s["weather"]["text"] == "Schnee" and s["weather"]["temp"] == 4 and s["weather"]["days"][0]["min"] == -2
+    assert seen[0]["latitude"] == "48.21"
+    await m.update_weather()
+    assert len(seen) == 1  # nicht bei jeder Runde
+    m.s.weather_url, m.weather_try = "http://127.0.0.1:1/", 0
+    await m.update_weather()
+    assert m.weather  # Ausfall: letztes Wetter bleibt
+    m.weather["at"] -= 4 * 3600
+    await m.update_weather()
+    assert m.weather is None  # aber nicht ewig
+    await srv.close()
+
+    assert (await c.put("/api/screen", json={"mode": "x"})).status == 400
+    assert (await c.put("/api/screen", json={"mode": "photos", "after": 2})).status == 200
+    assert (await c.post("/api/photos", json={"jpeg": base64.b64encode(b"<script>").decode()})).status == 400
+    pic = b"\xff\xd8\xff" + b"x" * 2_000_000
+    assert (await c.post("/api/photos", json={"jpeg": base64.b64encode(pic).decode()})).status == 200
+    name = (await (await c.get("/api/state")).json())["photos"][0]
+    assert await (await c.get("/api/photos/" + name)).read() == pic
+    assert (await c.get("/api/photos/..%2fblindcontrol.json")).status in (400, 404)
+    await c.delete("/api/photos/" + name, json={})
+    assert m.photos.names() == [] and (await c.get("/api/photos/" + name)).status == 404
+
+
 async def test_internet(world):
     m, c, dev = world
     j = await job(m, c, "internet/scan")

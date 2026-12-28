@@ -10,6 +10,7 @@ from pathlib import Path
 import aiohttp
 
 from .shelly import Shelly, ShellyError
+from .screen import DELAYS, MODES, Photos, load_weather
 from .sun import PLACES, sun_times
 from .store import clean_time, new_blind, parse_import
 from .wifi import WifiError
@@ -51,6 +52,9 @@ class Manager:
         self.last_check = None
         self.net = {"lan": False, "stick": False, "wlan": False, "ssid": ""}
         self.session = None
+        self.photos = Photos(os.path.dirname(store.path))
+        self.weather = None
+        self.weather_try = 0
         self.sched_task = None
 
     async def start(self):
@@ -60,6 +64,7 @@ class Manager:
         self._import_file()
         self.sched_task = asyncio.create_task(self._schedule_loop())
         self.net_task = asyncio.create_task(self._net_loop())
+        self.weather_task = asyncio.create_task(self._weather_loop())
 
     def _import_file(self):
         """Liste von der Boot-Partition, nur solange noch nichts angelegt ist."""
@@ -72,7 +77,7 @@ class Manager:
             print(f"Import fehlgeschlagen: {e}", flush=True)
 
     async def stop(self):
-        tasks = [*self.tasks.values(), self.sched_task, self.net_task]
+        tasks = [*self.tasks.values(), self.sched_task, self.net_task, self.weather_task]
         if self.job_task and not self.job_task.done():
             tasks.append(self.job_task)  # stellt im finally den Hotspot wieder her
         for t in tasks:
@@ -107,6 +112,7 @@ class Manager:
                 "error": r.error})
         now = datetime.now()
         return {"next": self.next_run(now), "sun": self.sun_info(now),
+                "screen": self.store.settings["screen"], "photos": self.photos.names(), "weather": self.weather,
                 "today": [self._today(sc, now) for sc in self.store.schedules], "location": self.store.settings["location"],
                 "auto_update": self.store.settings["auto_update"], "update": self.update_info(), "net": self.net,
                 "password_changed": self.password_changed, "blinds": blinds, "schedules": self.store.schedules, "job": self.job,
@@ -666,6 +672,7 @@ class Manager:
         if not (-66 <= lat <= 66 and -180 <= lon <= 180):
             raise ValueError("Ungültige Koordinaten")
         self.store.settings["location"] = {"name": name, "lat": lat, "lon": lon}
+        self.weather, self.weather_try = None, 0
         self.store.save()
         self.notify()
 
@@ -710,6 +717,41 @@ class Manager:
         if net != self.net:
             self.net = net
             self.notify()
+
+    def set_screen(self, d):
+        cur = self.store.settings["screen"]
+        mode, after = d.get("mode", cur["mode"]), d.get("after", cur["after"])
+        if mode not in MODES or after not in DELAYS:
+            raise ValueError("Ungültige Einstellung")
+        self.store.settings["screen"] = {"mode": mode, "after": after}
+        self.store.save()
+        self.weather_try = 0
+        self.notify()
+
+    async def update_weather(self):
+        """Alle 30 Minuten neu, nach Fehlern alle 5. Veraltetes Wetter wird nicht mehr gezeigt."""
+        loc, screen = self.store.settings["location"], self.store.settings["screen"]
+        if self.weather and time.time() - self.weather["at"] > 3 * 3600:
+            self.weather = None
+            self.notify()
+        if not loc or not screen["after"] or screen["mode"] not in ("both", "weather") or \
+           time.monotonic() < self.weather_try:
+            return
+        self.weather_try = time.monotonic() + 300
+        try:
+            self.weather = await load_weather(self.session, self.s.weather_url, loc)
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, KeyError, IndexError, TypeError) as e:
+            return print(f"Wetter: {e!r}", flush=True)
+        self.weather_try = time.monotonic() + 1800
+        self.notify()
+
+    async def _weather_loop(self):
+        while True:
+            try:
+                await self.update_weather()
+            except Exception as e:
+                print(f"Wetter: {e!r}", flush=True)
+            await asyncio.sleep(10)
 
     async def _net_loop(self):
         while True:

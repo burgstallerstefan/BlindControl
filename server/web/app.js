@@ -85,13 +85,88 @@ function show(v) {
   $("#page").scrollTo(0, 0);
 }
 document.querySelectorAll("[data-view]").forEach(b => b.onclick = () => show(b.dataset.view));
-if (kiosk) { // nach fuenf Minuten ohne Beruehrung zurueck zur Uebersicht
-  let t; const idle = () => { clearTimeout(t); t = setTimeout(() => { if (!S?.job.running) { dlg.close(); show("home"); } }, 3e5); };
-  addEventListener("pointerdown", idle); idle();
+
+/* ---------- Sperrbildschirm (nur am Touchscreen) ---------- */
+const lock = $("#lock"), MODES = { both: "Fotos und Wetter", photos: "Nur Fotos", weather: "Nur Wetter", clock: "Nur Uhr", black: "Bildschirm schwarz" };
+let touched = Date.now(), photoNo = -1, photoT;
+function nextPhoto() {
+  const list = ["both", "photos"].includes(S.screen.mode) && S.sun.sky !== "night" ? S.photos : [];
+  lock.classList.toggle("photo", list.length > 0);
+  const [a, b] = [...lock.querySelectorAll(".slide")].sort((x, y) => x.classList.contains("on") - y.classList.contains("on"));
+  if (!list.length) { a.classList.remove("on"); b.classList.remove("on"); lock.classList.remove("side"); return; }
+  photoNo = (photoNo + 1) % list.length;
+  const img = $("img", a);
+  img.onload = () => {
+    const ratio = img.naturalWidth / img.naturalHeight, tall = ratio < 1 && innerWidth > innerHeight;
+    // stark verkleinert als weicher Hintergrund, viel billiger als ein Weichzeichner
+    $("canvas", a).getContext("2d").drawImage(img, 0, 0, 24, 14);
+    a.classList.toggle("tall", tall); lock.classList.toggle("side", tall);
+    lock.style.setProperty("--pw", Math.round(innerHeight * ratio) + "px");
+    a.classList.add("on"); b.classList.remove("on");
+  };
+  img.src = "/api/photos/" + list[photoNo];
 }
+function lockOn() {
+  if (!lock.hidden || !S) return;
+  dlg.close(); show("home"); lock.hidden = false;
+  drawLock(); nextPhoto(); photoT = setInterval(nextPhoto, 30000);
+}
+function lockOff() { lock.hidden = true; clearInterval(photoT); touched = Date.now(); }
+function drawLock() {
+  if (lock.hidden) return;
+  const m = S.screen.mode, w = ["both", "weather"].includes(m) && S.weather;
+  lock.classList.toggle("black", m === "black"); lock.classList.toggle("night", S.sun.sky === "night");
+  $("#lock-time").textContent = S.clock.text; $("#lock-date").textContent = longDate(); $("#lock-next").textContent = $("#next").textContent;
+  const min = +S.clock.text.slice(3); // wandert leicht, damit sich nichts einbrennt
+  $(".face", lock).style.transform = `translate(${(min % 5) * 4 - 8}px,${-(min % 4) * 4}px)`;
+  if (changed("lockw", [w, S.clock.date])) $("#lock-weather").replaceChildren(...(w ? [
+    el("div", {}, el("div", { class: "nowt" }, icon(w.icon), `${w.temp}°`), w.text),
+    ...w.days.filter(d => d.date > S.clock.date).slice(0, 3).map(d => el("div", { class: "d" }, new Date(d.date + "T12:00").toLocaleDateString("de-AT", { weekday: "short" }), icon(d.icon), `${d.max}° / ${d.min}°`))] : []));
+}
+lock.addEventListener("click", lockOff); // erst beim Loslassen, damit der Tipp nichts darunter ausloest
+if (kiosk) {
+  for (const t of ["pointerdown", "keydown"]) addEventListener(t, () => touched = Date.now(), true);
+  addEventListener("keydown", () => { if (!lock.hidden) lockOff(); });
+  setInterval(() => {
+    const idle = Date.now() - touched;
+    if (!S || S.job.running) return;
+    if (S.screen.after && idle > S.screen.after * 6e4) lockOn();
+    else if (idle > 3e5 && lock.hidden && $("#home").hidden) { dlg.close(); show("home"); }
+  }, 1000);
+}
+function screenDialog() {
+  const sc = S.screen, mode = new Set([sc.mode]), after = new Set([sc.after]), grid = el("div", { class: "photos" });
+  const draw = () => grid.replaceChildren(...S.photos.map(n => el("button", { type: "button", "aria-label": "Foto löschen", onclick: () => confirmBox("Foto löschen", "Dieses Foto vom Sperrbildschirm entfernen?", "Löschen", async () => { await api("DELETE", "photos/" + n); S.photos = S.photos.filter(x => x !== n); screenDialog(); }) }, el("img", { src: "/api/photos/" + n, alt: "" }))));
+  draw();
+  const hint = !S.location ? "Für das Wetter bitte noch den Standort wählen." : !S.weather ? "Wetter gibt es, sobald der Main-Pi Internet hat." : "Wetter: Open-Meteo.com";
+  dialog("Sperrbildschirm", [el("h3", {}, "Was wird gezeigt"), chips(Object.entries(MODES), mode, true), el("h3", {}, "Nach welcher Zeit"),
+    chips([[0, "Nie"], ...[1, 2, 5, 10, 30].map(m => [m, m + " Min."])], after, true),
+    el("h3", {}, S.photos.length ? `Fotos (${S.photos.length}), antippen zum Löschen` : "Fotos"), grid,
+    kiosk ? el("p", { class: "muted" }, `Fotos hinzufügen: am Handy im selben Netz http://${location.host} öffnen, dann Einstellungen, Sperrbildschirm.`)
+      : el("div", { class: "chips" }, el("button", { type: "button", onclick: () => $("#photo-file").click() }, "Fotos hinzufügen")),
+    el("p", { class: "muted" }, `Ein Tipp weckt den Bildschirm auf, ohne etwas zu bedienen. Nachts erscheint nur eine gedimmte Uhr. ${hint}`)],
+    [el("button", { type: "button", class: "primary", onclick: async () => { if (await api("PUT", "screen", { mode: [...mode][0], after: [...after][0] })) dlg.close(); } }, "Speichern")]);
+}
+$("#do-screen").onclick = screenDialog;
+/* Fotos schon am Handy verkleinern, das schont den Pi */
+$("#photo-file").onchange = async e => {
+  const files = [...e.target.files]; e.target.value = "";
+  let done = 0;
+  for (const f of files) {
+    toast(`Foto ${done + 1} von ${files.length} …`);
+    const img = new Image(), url = URL.createObjectURL(f);
+    try { img.src = url; await img.decode(); } catch { URL.revokeObjectURL(url); toast(`${f.name} kann nicht gelesen werden`); continue; }
+    const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight)), c = el("canvas", { width: Math.round(img.naturalWidth * k), height: Math.round(img.naturalHeight * k) });
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+    if (!await api("POST", "photos", { jpeg: c.toDataURL("image/jpeg", .82).split(",")[1] })) break;
+    done++;
+  }
+  if (done) { toast(done === 1 ? "Foto hinzugefügt" : `${done} Fotos hinzugefügt`); setTimeout(screenDialog, 400); }
+};
 document.querySelectorAll("[data-all]").forEach(b => b.onclick = () => api("POST", "all/" + b.dataset.all, {}));
 
 /* ---------- Karten ---------- */
+const longDate = (w = "long") => new Date(S.clock.date + "T12:00").toLocaleDateString("de-AT", { weekday: w, day: "numeric", month: "long" });
 const cards = new Map();
 function makeCard(b) {
   const c = { id: b.id, drag: false };
@@ -135,7 +210,7 @@ function status(b) {
 function render() {
   if (!S) return;
   $("#time").textContent = S.clock.text;
-  $("#date").textContent = new Date(S.clock.date + "T12:00").toLocaleDateString("de-AT", { weekday: "short", day: "numeric", month: "long" });
+  $("#date").textContent = longDate("short");
   document.documentElement.dataset.sky = S.sun.sky;
   $("meta[name=theme-color]").content = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
   const nx = S.next, when = nx && (nx.in_days === 0 ? "" : nx.in_days === 1 ? "Morgen " : new Date(nx.day + "T12:00").toLocaleDateString("de-AT", { weekday: "long" }) + " ");
@@ -154,7 +229,8 @@ function render() {
   const n = S.blinds.length, off = S.blinds.filter(b => b.online === false).length, mv = S.blinds.filter(b => ["opening", "closing"].includes(b.state)).length;
   $("#summary").textContent = [`${n} ${n === 1 ? "Rollladen" : "Rollläden"}`, mv && `${mv} in Bewegung`, off && `${off} nicht erreichbar`].filter(Boolean).join(", ");
   $("#empty").hidden = n > 0; $("#all").hidden = n === 0;
-  renderPlans(); renderSetup();
+  $("#screen-text").textContent = S.screen.after ? `${MODES[S.screen.mode]}, nach ${S.screen.after} Min.` : "Aus";
+  drawLock(); renderPlans(); renderSetup();
 }
 /* Listen nur bei echter Aenderung neu bauen, sonst gehen Beruehrungen verloren */
 const seen = {};
