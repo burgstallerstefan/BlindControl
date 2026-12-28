@@ -681,6 +681,10 @@ def test_small_display_without_id(tmp_path, monkeypatch):
     assert schirm.small() == schirm.SIZE  # beim zweiten Aufruf schon hinterlegt
     param.unlink()
     assert schirm.small() is None
+    with open("image/boot/overlays/arx-touch.dtbo", "rb") as f:
+        touch = f.read()
+    assert (25).to_bytes(4, "big") + (1).to_bytes(4, "big") in touch  # Stiftsignal an GPIO 25, bei Beruehrung auf Masse
+    assert "\ndtoverlay=arx-touch\n" in open("image/boot/config.txt").read()
     assert all(len(line) <= 98 for line in open("image/boot/config.txt"))  # mehr liest der Pi nicht
 
 
