@@ -759,6 +759,18 @@ async def test_restore_password_only_without_shellys(world, tmp_path):
     await c.delete("/api/blinds/x", json={})
     await upload(m, c, data)
     assert m.wifi.password == "ausdembackup1" == m.store.load_hotspot()["passwort"]
+    # Repeater noch aus: Passwort trotzdem merken, er bekommt es spaeter
+    from blindcontrol.wifi import RepeaterGone
+
+    async def gone(password):
+        raise RepeaterGone("aus")
+    m.wifi.set_password, m.s.repeater_ip = gone, "192.168.10.3"
+    await c.delete("/api/blinds/x", json={})
+    make_zip(zp, {"format": "blindcontrol-backup", "blinds": [], "hotspot": {"passwort": "ausdembackup2"}})
+    await upload(m, c, open(zp, "rb").read())
+    assert not m.job["error"] and "sobald er verbunden" in m.job["text"]
+    assert m.store.load_hotspot()["passwort"] == "ausdembackup2"
+    assert m.repeater_answer("192.168.10.3") == {"hotspot": "ausdembackup2"}
 
 
 async def test_restore_from_installer(tmp_path):

@@ -17,7 +17,7 @@ from .screen import DELAYS, MODES, Photos, load_weather
 from .sun import PLACES, sun_times, window_sun
 from .sysinfo import System, clean
 from .store import clean_facing, clean_time, new_blind, parse_import
-from .wifi import WifiError
+from .wifi import RepeaterGone, WifiError
 
 START_GAP = 0.4  # Sekunden zwischen zwei Motorstarts
 CLOCK = r"([01]\d|2[0-3]):[0-5]\d"
@@ -542,7 +542,10 @@ class Manager:
                     text += ". Das Hotspot-Passwort bleibt, weil Shellys damit verbunden sind"
                 else:
                     self.say("Starte den Hotspot mit dem Passwort aus dem Backup …")
-                    await self.wifi.set_password(password)
+                    try:
+                        await self.wifi.set_password(password)
+                    except RepeaterGone:  # er holt es sich beim naechsten Lebenszeichen
+                        text += ". Der Repeater übernimmt das Hotspot-Passwort, sobald er verbunden ist"
                     self.store.save_hotspot(password)
                     self.s.hotspot_password, self.password_changed = password, True
             self.say(text)
