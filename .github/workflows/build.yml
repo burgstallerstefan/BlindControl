@@ -6,8 +6,6 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
 jobs:
   test:
     runs-on: ubuntu-24.04
@@ -19,6 +17,7 @@ jobs:
   # Jeder gepruefte Stand auf main wird eine Version. Die Pis holen sie innerhalb weniger Minuten selbst.
   release:
     needs: test
+    concurrency: release   # Versionen nacheinander veroeffentlichen
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     outputs:
@@ -31,8 +30,12 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "v${{ steps.v.outputs.version }}" out/version.json out/blindcontrol-app.tar.gz --target "$GITHUB_SHA" --generate-notes
+  # Dauert lange und haelt Updates nicht auf; ein neuerer Stand bricht den Bau ab
   image:
     needs: release
+    concurrency:
+      group: image
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
