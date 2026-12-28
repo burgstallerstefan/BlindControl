@@ -65,4 +65,7 @@ jobs:
       - run: sudo VERSION="${{ needs.release.outputs.version }}" image/build.sh
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "v${{ needs.release.outputs.version }}" out/blindcontrol-installer.img.xz out/SHA256SUMS
+        run: |
+          sudo mv out/blindcontrol-installer.img.xz out/arx-installer.img.xz
+          (cd out && sha256sum arx-installer.img.xz | sudo tee SHA256SUMS)
+          gh release upload "v${{ needs.release.outputs.version }}" out/arx-installer.img.xz out/SHA256SUMS

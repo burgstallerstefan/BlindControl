@@ -11,9 +11,9 @@ Beide sind per LAN verbunden, direkt oder über einen Router. Alles startet nach
 
 ## Installieren
 
-Ein USB-Stick genügt für beide Pis.
+Ein USB-Stick genügt für beide Pis. Ausführlich mit Bildern: [Anleitung](anleitung/Arx-Anleitung.pdf), als [Heft zum Drucken und Falten](anleitung/Arx-Anleitung-Heft-zum-Falten.pdf) (beidseitig, an der kurzen Kante spiegeln).
 
-1. `blindcontrol-installer.img.xz` mit dem [Raspberry Pi Imager](https://www.raspberrypi.com/software/) („Eigenes Image“) auf einen USB-Stick schreiben. **Der Inhalt des Sticks wird gelöscht.** Die Frage nach Anpassungen mit „Nein“ beantworten.
+1. `arx-installer.img.xz` aus dem [neuesten Release](https://github.com/burgstallerstefan/BlindControl/releases/latest) laden (GitHub Actions baut sie bei jedem Stand, das dauert nach dem Release noch etwas) und mit dem [Raspberry Pi Imager](https://www.raspberrypi.com/software/) („Eigenes Image“) auf einen USB-Stick schreiben. **Der Inhalt des Sticks wird gelöscht.** Die Frage nach Anpassungen mit „Nein“ beantworten.
 2. Den Pi **ohne SD-Karte** vom Stick starten. Steckt eine alte Karte mit System, startet der Pi sonst von ihr.
 3. Wenn der Installer es verlangt, die SD-Karte einstecken, **Main Application** (Hotspot und Steuerung) oder **Repeater Application** (Touchscreen im anderen Stockwerk) wählen und bestätigen. **Die SD-Karte wird gelöscht.** Bei der Main Application fragt der Installer, womit sie starten soll: mit den **bisherigen Einstellungen** der Karte (werden vorher auf den Stick gesichert), mit einem **Backup vom Stick** (Datei `backup.zip` auf `BCSTICK`) oder **leer**.
 4. Stick abziehen. Der Pi startet von selbst neu, diesmal von der SD-Karte.
@@ -23,7 +23,7 @@ Auf dem Laufwerk `BCSTICK` liegt `blindcontrol.txt` mit Hotspot, IP-Adressen, Bi
 
 ### Pi 3B startet nicht vom Stick?
 
-Der **3B+** kann das ab Werk. Der **3B ohne Plus** braucht eine Starthilfe: Eine SD-Karte mit FAT32 formatieren und nur die Datei `bootcode.bin` vom Laufwerk `BCSTICK` darauf kopieren, dazu eine leere Datei namens `timeout`. Diese Karte und den Stick einstecken und einschalten. Der Installer überschreibt die Karte danach mit dem fertigen System. (Eine alte Karte mit wichtigem `Config.json` dafür nicht formatieren, sondern die Datei vorher kopieren.)
+Der **3B+** kann das ab Werk. Den **3B ohne Plus** einmalig in einem laufenden Raspberry Pi OS freischalten: `echo program_usb_boot_mode=1 | sudo tee -a /boot/config.txt` (ab Version 12 `/boot/firmware/config.txt`), neu starten. Oder mit Starthilfe: Eine SD-Karte mit FAT32 formatieren und nur die Datei `bootcode.bin` vom Laufwerk `BCSTICK` darauf kopieren, dazu eine leere Datei namens `timeout`. Diese Karte und den Stick einstecken und einschalten. Der Installer überschreibt die Karte danach mit dem fertigen System. (Eine alte Karte mit wichtigem `Config.json` dafür nicht formatieren, sondern die Datei vorher kopieren.)
 
 ## Einrichten
 
