@@ -109,12 +109,14 @@ class Wifi:
         await self.internet_forget()
         args = ["connection", "add", "save", "no", "type", "wifi", "con-name", INTERNET_CON,
                 "ifname", self.s.internet_iface, "ssid", ssid,
+                "autoconnect", "no",  # sonst verbindet NetworkManager sofort selbst und "up" faengt von vorne an
                 "connection.autoconnect-retries", "0", "802-11-wireless.powersave", "2"]
         if password:
             args += ["wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", password]
         await self.nmcli(*args)
         try:
-            await self.nmcli("--wait", "45", "connection", "up", "id", INTERNET_CON)
+            await self.nmcli("--wait", "90", "connection", "up", "id", INTERNET_CON, timeout=100)
+            await self.nmcli("connection", "modify", "--temporary", "id", INTERNET_CON, "connection.autoconnect", "yes")
         except WifiError:
             await self.internet_forget()
             raise WifiError(f"Verbindung mit {ssid} fehlgeschlagen. Stimmt das Passwort?")

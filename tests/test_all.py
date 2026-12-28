@@ -297,6 +297,25 @@ def test_store_survives_broken_file(tmp_path):
     assert Store(str(tmp_path)).blinds == [{"id": "1"}]
 
 
+async def test_internet_connects_only_once():
+    calls = []
+    w = Wifi(Settings({}))
+
+    async def nmcli(*a, timeout=60):
+        calls.append(a)
+        if "up" in a:
+            assert timeout > int(a[1])  # nmcli darf vor dem Abbruch selbst antworten
+            if "falsch-pw" in calls[-2]:
+                raise WifiError("Secrets were required")
+    w.nmcli = nmcli
+    await w.internet_connect("Zuhause", "heim pass;wort")
+    add, up, auto = calls[1:]
+    assert add[add.index("autoconnect") + 1] == "no" and "up" in up and auto[-2:] == ("connection.autoconnect", "yes")
+    with pytest.raises(WifiError, match="Stimmt das Passwort"):
+        await w.internet_connect("Zuhause", "falsch-pw")
+    assert calls[-1][:2] == ("connection", "delete")
+
+
 async def test_hotspot_returns_after_failure(monkeypatch):
     calls = []
 
