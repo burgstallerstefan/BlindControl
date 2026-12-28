@@ -35,7 +35,9 @@ Am Touchscreen oder im Browser unter `http://192.168.10.2` (oft auch `http://bli
 - *Shelly ist schon im Netz* sucht alle verbundenen Geräte. Kurz fahren lassen, benennen, fertig.
 - *Neuer Shelly* richtet Geräte im Auslieferungszustand ein. Der Hotspot ist dabei kurz aus.
 
-**Alle umstellen** erscheint bei Shellys im Schalter-Modus. Erst im Rollladen-Modus verriegelt das Gerät beide Richtungen selbst und stoppt auch ohne Main-Pi.
+**Rollladen-Modus:** Sobald ein Shelly angelegt ist, und noch einmal vor jeder Bedienung, prüft BlindControl den Modus und stellt ihn bei Bedarf selbst um (der Shelly startet dabei neu). Erst in diesem Modus verriegelt das Gerät beide Richtungen und stoppt auch ohne Main-Pi. Geräte, die nur gefunden, aber nicht angelegt sind, bleiben unverändert. Ausnahme: „Kurz hoch“ und „Kurz runter“ stellen ebenfalls um.
+
+„Alle“ und Zeitpläne starten die Motoren im Abstand von 0,4 Sekunden, damit nicht alle Anlaufströme zusammenfallen. Stopp wirkt sofort auf alle.
 
 **Fahrzeiten:** Jeder Rollladen hat eigene Zeiten für hoch und runter. Daraus wird die Position berechnet, Sensoren sind nicht nötig. *Zeiten übernehmen* kopiert sie auf andere Fenster. Die Zeiten aus dem alten System (5 bis 12 Sekunden) bitte einmal nachstoppen.
 
@@ -56,7 +58,7 @@ Das Repo muss öffentlich lesbar bleiben, sonst finden die Pis die Updates nicht
 ## Vor der Inbetriebnahme zu klären
 
 - [ ] **Wie sind die Wandtaster verkabelt?** Richtig ist: Taster an die Eingänge S1 und S2 des Shelly, nur der Shelly schaltet den Motor. Dann verriegelt er beide Richtungen, und die Anzeige bekommt jede Fahrt mit. Hängen die Taster direkt am Motor, können Taster und Shelly gleichzeitig verschiedene Richtungen einschalten. Das kann den Motor zerstören. In diesem Fall die Steuerung nicht verwenden, bis eine Elektrofachkraft umverdrahtet hat.
-- [ ] **Taster (federt zurück) oder Schalter (rastet ein)?** Davon hängt die Einstellung der Shelly-Eingänge ab. Nach „Alle umstellen“ an einem Fenster prüfen.
+- [ ] **Taster (federt zurück) oder Schalter (rastet ein)?** Davon hängt die Einstellung der Shelly-Eingänge ab. Nach dem Umstellen am ersten Fenster prüfen.
 
 ## Am PC testen
 

@@ -48,7 +48,7 @@ class Shelly:
                 raise ShellyError("Shelly hat sich nicht zurückgemeldet")
             await asyncio.sleep(1)
 
-    async def make_cover(self, up=None, down=None):
+    async def make_cover(self, up=None, down=None, setup=False):
         """Stellt auf das Rollladen-Profil um. Danach verriegelt und stoppt das Geraet selbst."""
         d = await self.info()
         if "profile" not in d:
@@ -59,6 +59,8 @@ class Shelly:
             await self.rpc("Shelly.SetProfile", {"name": "cover"}, timeout=10)
             await asyncio.sleep(1)
             d = await self.wait_ready(profile="cover")
+            setup = True
+        if setup:
             await self.rpc("Cover.SetConfig", {"id": 0, "config": {
                 "in_mode": "dual", "initial_state": "stopped"}})
         if up and down:
@@ -83,14 +85,5 @@ class Shelly:
 
     async def nudge(self, direction, seconds=1.5):
         """Kurz fahren, um das Geraet zu erkennen. Der Shelly stoppt selbst."""
-        d = await self.info()
-        if d.get("profile") == "cover":
-            await self.rpc("Cover.Open" if direction == "open" else "Cover.Close",
-                           {"id": 0, "duration": seconds})
-        elif d.get("profile") == "switch":
-            on, off = (0, 1) if direction == "open" else (1, 0)
-            await self.rpc("Switch.Set", {"id": off, "on": False})
-            await asyncio.sleep(0.5)
-            await self.rpc("Switch.Set", {"id": on, "on": True, "toggle_after": seconds})
-        else:
-            raise ShellyError("Gerät hat keinen Rollladen-Ausgang")
+        await self.make_cover()
+        await self.rpc("Cover.Open" if direction == "open" else "Cover.Close", {"id": 0, "duration": seconds})

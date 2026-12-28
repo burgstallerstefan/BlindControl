@@ -101,7 +101,11 @@ async def move_all(request):
     m, a = request.app[MGR], request.match_info["action"]
     if a not in ACTIONS:
         raise ValueError("Unbekannter Befehl")
-    return ok(failed=await m.for_many([b["id"] for b in m.store.blinds], m.move, a))
+    ids = [b["id"] for b in m.store.blinds]
+    if a == "stop":  # sofort an alle, und noch wartende Starts verfallen
+        m.batch += 1
+        return ok(failed=await m.for_many(ids, m.move, a))
+    return ok(failed=await m.drive_many(ids, m.move, a))
 
 
 @routes.post("/api/blinds/{id}/position")
@@ -204,18 +208,6 @@ async def adopt(request):
     m, d = request.app[MGR], await body(request)
     b = m.add(str(d.get("name") or ""), d["ip"], d.get("up"), d.get("down"))
     return ok(id=b["id"])
-
-
-@routes.post("/api/setup/prepare")
-async def prepare(request):
-    m, d = request.app[MGR], await body(request)
-    ids = d.get("ids") or [b["id"] for b in m.store.blinds if m.rt[b["id"]].profile == "switch"]
-    for i in ids:
-        m.get(i)
-    if not ids:
-        raise ValueError("Es gibt nichts umzustellen")
-    m.start_job("prepare", m.job_prepare, ids)
-    return ok()
 
 
 @routes.post("/api/import")

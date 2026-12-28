@@ -202,7 +202,7 @@ function status(b) {
   if (b.online === false) return b.error && b.error !== "Shelly nicht erreichbar" ? b.error : "Nicht erreichbar";
   if (b.online == null) return "Verbinde …";
   if (b.error) return b.error;
-  if (b.profile !== "cover") return "Umstellen nötig";
+  if (b.profile !== "cover") return "Wird umgestellt …";
   if (b.state === "opening") return "Fährt hoch";
   if (b.state === "closing") return "Fährt runter";
   if (b.state === "calibrating") return "Misst sich ein";
@@ -387,7 +387,6 @@ $("#file").onchange = async e => {
   const r = await api("POST", "import", d);
   if (r) toast(`${r.added} übernommen` + (r.skipped.length ? `, ${r.skipped.length} übersprungen (${r.skipped[0]})` : ""));
 };
-$("#do-prepare").onclick = () => confirmBox("Auf Rollladen-Modus umstellen", "Jeder Shelly startet dabei neu. Danach verriegelt er beide Richtungen selbst und stoppt auch ohne Server. Eigene Schalt-Einstellungen am Gerät gehen verloren.", "Umstellen", () => api("POST", "setup/prepare", {}));
 
 function blindForm(title, b, extra, onsave) {
   const [f1, name] = field("Name", { value: b.name || "", placeholder: "z. B. Küche", maxLength: 40 });
@@ -397,7 +396,7 @@ function blindForm(title, b, extra, onsave) {
     [el("button", { type: "button", class: "primary", onclick: async () => { if (await onsave({ name: name.value, up: secs(up), down: secs(down) })) dlg.close(); } }, "Speichern")]);
 }
 function testButtons(ip) {
-  const t = d => () => api("POST", "setup/test", { ip, dir: d }).then(r => r && toast("Fährt 1,5 Sekunden"));
+  const t = d => () => toast("Moment …") || api("POST", "setup/test", { ip, dir: d }).then(r => r && toast("Fährt 1,5 Sekunden"));
   return [el("button", { type: "button", onclick: t("open") }, "Kurz hoch"), el("button", { type: "button", onclick: t("close") }, "Kurz runter")];
 }
 function renderSetup() {
@@ -405,10 +404,7 @@ function renderSetup() {
   $("#job").hidden = !j.text && !j.error;
   $("#job").classList.toggle("err", !!j.error); $("#job .spin").hidden = !j.running;
   $("#job-text").textContent = j.error || j.text;
-  for (const b of ["#do-add", "#do-net", "#do-pass", "#do-prepare"]) $(b).disabled = j.running;
-  const sw = S.blinds.filter(b => b.profile === "switch").length;
-  $("#prepare").hidden = !sw;
-  $("#prepare-text").textContent = `${sw} ${sw === 1 ? "Shelly läuft" : "Shellys laufen"} noch im Schalter-Modus und ${sw === 1 ? "muss" : "müssen"} umgestellt werden.`;
+  for (const b of ["#do-add", "#do-net", "#do-pass"]) $(b).disabled = j.running;
   $("#pass-warn").hidden = S.password_changed;
   $("#place-text").textContent = S.location ? `${S.location.name}, Sonne heute ${S.sun.rise} bis ${S.sun.set}` : "Für Zeitpläne nach Sonnenauf- und -untergang";
   const n = S.net, u = S.update;

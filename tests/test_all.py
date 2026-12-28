@@ -63,15 +63,57 @@ async def test_scan_adopt_move_position(world):
 async def test_switch_profile_is_converted(world):
     m, c, dev = world
     d = dev["127.0.8.6"]
-    await c.post("/api/setup/test", json={"ip": d.ip, "dir": "open"})
-    assert d.calls[-1][1]["toggle_after"] == 1.5
     b = m.add("Alt", d.ip, 10, 20)
-    await until(lambda: m.rt[b["id"]].profile == "switch")
-    assert (await c.post(f"/api/blinds/{b['id']}/open", json={})).status == 502
-    j = await job(m, c, "setup/prepare")
-    assert not j["error"] and d.profile == "cover" and d.cfg["maxtime_close"] == 22
-    assert d.outputs == [False, False]
+    # Schon der erste Befehl stellt um und faehrt erst danach
     assert (await c.post(f"/api/blinds/{b['id']}/open", json={})).status == 200
+    names = [x[0] for x in d.calls]
+    assert names.index("Shelly.SetProfile") < names.index("Cover.SetConfig") < names.index("Cover.Open")
+    assert d.profile == "cover" and d.cfg["maxtime_close"] == 22 and d.cfg["in_mode"] == "dual"
+    assert d.outputs == [False, False] and "convert" not in b
+
+
+async def test_found_device_is_left_alone_until_used(world):
+    m, c, dev = world
+    d = dev["127.0.8.6"]
+    await job(m, c, "setup/scan")
+    assert d.profile == "switch"
+    assert (await c.post("/api/setup/test", json={"ip": d.ip, "dir": "open"})).status == 200
+    assert d.profile == "cover" and d.state == "opening"
+
+
+async def test_reset_device_is_converted_again(world):
+    m, c, dev = world
+    d = dev["127.0.8.2"]
+    b = m.add("A", d.ip, 20, 20)
+    await until(lambda: m.rt[b["id"]].profile == "cover")
+    d.profile = "switch"  # Werksreset im Betrieb
+    await until(lambda: d.profile == "cover" and m.rt[b["id"]].online)
+    # Umstellung vor der Konfiguration unterbrochen
+    b["convert"] = True
+    d.cfg.pop("in_mode", None)
+    await until(lambda: "convert" not in b)
+    assert d.cfg["in_mode"] == "dual"
+
+
+async def test_all_is_staggered_and_stop_cancels(world, monkeypatch):
+    from blindcontrol import manager
+    monkeypatch.setattr(manager, "START_GAP", 0.6)
+    m, c, dev = world
+    ids = [m.add(n, ip, 20, 20)["id"] for n, ip in (("A", "127.0.8.2"), ("B", "127.0.8.4"), ("C", "127.0.8.5"))]
+    await until(lambda: all(m.rt[i].profile == "cover" for i in ids))
+    run = asyncio.create_task(c.post("/api/all/open", json={}))
+    await until(lambda: dev["127.0.8.2"].state == "opening")
+    assert dev["127.0.8.5"].state != "opening"
+    await c.post("/api/all/stop", json={})
+    await run
+    await asyncio.sleep(1.5)
+    assert [dev[f"127.0.8.{i}"].state for i in (2, 4, 5)] == ["stopped"] * 3
+    # Einzelner Stopp gilt auch fuer einen Rollladen, der noch auf seinen Start wartet
+    run = asyncio.create_task(c.post("/api/all/close", json={}))
+    await until(lambda: dev["127.0.8.2"].state == "closing")
+    await c.post(f"/api/blinds/{ids[2]}/stop", json={})
+    await run
+    assert dev["127.0.8.4"].state == "closing" and dev["127.0.8.5"].state == "stopped"
 
 
 async def test_onboard_new(world):

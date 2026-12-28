@@ -15,6 +15,7 @@ from .sun import PLACES, sun_times
 from .store import clean_time, new_blind, parse_import
 from .wifi import WifiError
 
+START_GAP = 0.4  # Sekunden zwischen zwei Motorstarts
 CLOCK = r"([01]\d|2[0-3]):[0-5]\d"
 ACTIONS = {"open", "close", "stop"}
 LEGACY = Path(__file__).resolve().parents[2] / "config" / "altbestand.json"
@@ -28,6 +29,7 @@ class Runtime:
         self.online = None
         self.state = "stopped"
         self.profile = None
+        self.seq = 0            # zaehlt Befehle, damit ein wartender Start keinen neueren uebergeht
         self.calibrated = False
         self.pos = pos          # 0 = zu, 100 = offen, None = unbekannt
         self.moved_at = None    # Zeitpunkt der letzten Positionsberechnung
@@ -52,6 +54,7 @@ class Manager:
         self.last_check = None
         self.net = {"lan": False, "stick": False, "wlan": False, "ssid": ""}
         self.session = None
+        self.batch = 0
         self.photos = Photos(os.path.dirname(store.path))
         self.weather = None
         self.weather_try = 0
@@ -149,9 +152,7 @@ class Manager:
             if not b["mac"]:
                 b["mac"] = d["mac"]
                 self.store.save()
-            if r.profile != "cover":
-                r.online, r.state, r.error = True, "stopped", ""
-                return
+            await self._ensure_cover(b, r)
         try:
             st = await sh.rpc("Cover.GetStatus", {"id": 0})
         except ShellyError:
@@ -163,6 +164,23 @@ class Manager:
             if not r.calibrated:
                 await sh.set_times(b["up"], b["down"])
             b["sync"] = False
+            self.store.save()
+
+    async def _ensure_cover(self, b, r):
+        """Vor jeder Bedienung: Nur im Rollladen-Modus verriegelt der Shelly beide Richtungen."""
+        if r.profile == "cover" and not b.get("convert"):
+            return
+        sh = self.shelly(b["ip"])
+        r.profile = (await sh.info()).get("profile")
+        if r.profile != "cover" or b.get("convert"):
+            b["convert"] = True  # bleibt gemerkt, falls die Umstellung unterbrochen wird
+            self.store.save()
+            r.online, r.state, r.error = True, "stopped", ""
+            self.notify()
+            print(f"{b['name']} ({b['ip']}): stelle auf Rollladen-Modus um", flush=True)
+            await sh.make_cover(b["up"], b["down"], setup=True)
+            r.profile = "cover"
+            b.pop("convert")
             self.store.save()
 
     def _apply(self, b, r, st):
@@ -199,9 +217,9 @@ class Manager:
     # ---------- Fahren ----------
     async def _command(self, b, method, params=None):
         r = self.rt[b["id"]]
+        r.seq += 1
         async with r.lock:
-            if r.profile == "switch":
-                raise ShellyError("Muss zuerst auf Rollladen-Modus umgestellt werden")
+            await self._ensure_cover(b, r)
             sh = self.shelly(b["ip"])
             await sh.rpc(method, {"id": 0} | (params or {}))
             try:
@@ -240,7 +258,10 @@ class Manager:
 
     async def for_many(self, ids, func, *args):
         """Alle gleichzeitig; ein ausgefallenes Geraet haelt die anderen nicht auf."""
-        res = await asyncio.gather(*(func(i, *args) for i in ids), return_exceptions=True)
+        return await self.for_many_calls(ids, [func(i, *args) for i in ids])
+
+    async def for_many_calls(self, ids, calls):
+        res = await asyncio.gather(*calls, return_exceptions=True)
         failed = []
         for i, e in zip(ids, res):
             if isinstance(e, Exception):
@@ -249,6 +270,19 @@ class Manager:
                 except KeyError:
                     pass
         return failed
+
+    async def drive_many(self, ids, func, *args):
+        """Startet die Motoren versetzt (Anlaufstrom). Jeder neue Sammelbefehl bricht wartende Starts ab."""
+        self.batch += 1
+        batch = self.batch
+
+        seq = {i: self.rt[i].seq for i in ids}
+
+        async def later(bid, n):
+            await asyncio.sleep(n * START_GAP)
+            if batch == self.batch and bid in self.rt and seq[bid] == self.rt[bid].seq:
+                await func(bid, *args)
+        return await self.for_many_calls(ids, [later(bid, n) for n, bid in enumerate(ids)])
 
     # ---------- Verwalten ----------
     def add(self, name, ip, up=None, down=None, mac=""):
@@ -525,21 +559,6 @@ class Manager:
         self.say(f"Passwort geändert, {len(devices)} Shelly{'s' if len(devices) != 1 else ''} übernommen" +
                  (". Altes Passwort noch als Reserve gespeichert bei: " + ", ".join(left) if left else ""))
 
-    async def job_prepare(self, ids):
-        errors = []
-        for i, bid in enumerate(ids, 1):
-            b = self.get(bid)
-            self.say(f"Stelle „{b['name']}“ um ({i}/{len(ids)}) …")
-            r = self.rt[bid]
-            try:
-                async with r.lock:
-                    await self.shelly(b["ip"]).make_cover(b["up"], b["down"])
-                    r.profile = "cover"
-            except ShellyError as e:
-                errors.append(f"{b['name']}: {e}")
-        self.job["error"] = "; ".join(errors)
-        self.say(f"{len(ids) - len(errors)} von {len(ids)} umgestellt")
-
     async def job_calibrate(self, bid):
         b = self.get(bid)
         sh = self.shelly(b["ip"])
@@ -700,7 +719,7 @@ class Manager:
                if t and last < t <= now]
         for t, s in sorted(due, key=lambda x: x[0]):
             ids = [b["id"] for b in self.store.blinds] if s["all"] else list(s["blinds"])
-            for f in await self.for_many(ids, self.move_to, s["pos"]):
+            for f in await self.drive_many(ids, self.move_to, s["pos"]):
                 print(f"Zeitplan {t:%H:%M}: {f}", flush=True)
 
     # ---------- Internet ----------
