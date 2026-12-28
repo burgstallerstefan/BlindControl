@@ -181,13 +181,22 @@ def test_setup_password_rules(tmp_path):
     boot.mkdir()
     state = tmp_path / "root/var/lib/blindcontrol/hotspot.json"
 
-    def run(pw):
-        (boot / "blindcontrol.txt").write_text(f"rolle=server\r\nhotspot_passwort={pw}\r\n")
+    def run(pw, role="repeater"):
+        (boot / "blindcontrol.txt").write_text(f"rolle={role}\r\nhotspot_passwort={pw}\r\n")
         subprocess.run(["python3", "image/files/usr/local/lib/blindcontrol/setup.py"], check=True,
                        env=os.environ | {"BC_BOOT": str(boot), "BC_ROOT": str(tmp_path / "root")})
         d = json.loads(state.read_text())
-        nm = (tmp_path / "root/etc/NetworkManager/system-connections/blindcontrol-hotspot.nmconnection").read_text()
-        assert f"psk={d['passwort']}\n" in nm
+        net = tmp_path / "root/etc/NetworkManager"
+        hotspot, lan = net / "system-connections/blindcontrol-hotspot.nmconnection", (net / "system-connections/blindcontrol-lan.nmconnection").read_text()
+        rules, env = net / "conf.d/20-repeater.conf", (tmp_path / "root/run/blindcontrol/env").read_text()
+        if role == "repeater":  # macht den Hotspot
+            assert f"psk={d['passwort']}\n" in hotspot.read_text() and rules.exists()
+            assert "address1=192.168.10.3/24\n" in lan and "route" not in lan
+            assert 'BC_SERVER="192.168.10.2"' in env
+        else:  # Main-Pi: kein eigener Hotspot, die Shellys liegen hinter dem Repeater
+            assert not hotspot.exists() and not rules.exists()
+            assert "address1=192.168.10.2/24\nroute1=192.168.8.0/24,192.168.10.3\nroute2=192.168.33.0/24,192.168.10.3\n" in lan
+            assert 'BC_SERVER="127.0.0.1"' in env and 'BC_REPEATER_IP="192.168.10.3"' in env
         return d["passwort"]
     first = run("")
     assert len(first) == 16 and run("") == first      # zufaellig, bleibt aber gleich
@@ -195,6 +204,7 @@ def test_setup_password_rules(tmp_path):
     Store(str(state.parent)).save_hotspot("ausDerApp1")
     assert run("vorgabe123") == "ausDerApp1"          # alte Vorgabe ueberschreibt nicht
     assert run("andere1234") == "andere1234"          # neue Vorgabe schon
+    assert run("andere1234", "server") == "andere1234"  # Rollenwechsel raeumt den Hotspot weg
 
 
 async def test_new_shelly_never_gets_old_address(tmp_path):
@@ -316,7 +326,7 @@ def test_installer_role_file():
     exec(compile(src, path, "exec"), ns)
     text = "# x\r\nrolle=installer\r\nautomatisch=server\r\nhotspot_passwort=geheim123\r\n"
     assert ns["set_role"](text, "server") == "# x\r\nrolle=server\r\nautomatisch=\r\nhotspot_passwort=geheim123\r\n"
-    assert "geheim" not in ns["set_role"](text, "anzeige")
+    assert "geheim" not in ns["set_role"](text, "repeater")
 
 
 async def test_installer_rescues_old_list(tmp_path):
@@ -375,9 +385,9 @@ async def test_internet_detection():
 
     async def nmcli(*args, **kw):
         assert args[2] == "DEVICE,TYPE,STATE,CONNECTION"
-        return "shelly0:wifi:connected:blindcontrol-hotspot\ninternet0:wifi:connected:blindcontrol-internet\neth0:ethernet:connected:x\n"
+        return "funk0:wifi:connected:blindcontrol-internet\neth0:ethernet:connected:x\n"
     w.nmcli = nmcli
-    assert (await w.internet())["stick"] and (await w.internet())["wlan"]
+    assert (await w.internet())["radio"] and (await w.internet())["wlan"]
 
 
 def test_sun_times(monkeypatch):
@@ -778,8 +788,71 @@ async def test_repeater_status(world):
     assert state() is True
     m.started -= 200
     assert state() is False
-    await c.delete("/api/repeater", json={})
-    assert state() is None
+    # Das Passwort bekommt nur der echte Repeater, und nicht waehrend einer Aenderung
+    m.s.repeater_ip = "192.168.10.3"
+    assert m.repeater_answer("192.168.10.3") == {"hotspot": "simulation"} and m.repeater_answer("192.168.10.9") == {}
+    m.job["running"] = True
+    assert m.repeater_answer("192.168.10.3") == {}
+    m.job["running"] = False
+
+
+async def test_repeater_radio(tmp_path, monkeypatch):
+    """Der echte Befehlsweg: Wifi am Main-Pi, HTTP, repeater.py, nmcli."""
+    import threading
+    from http.server import ThreadingHTTPServer
+    from blindcontrol import wifi
+    r, calls, active = load_script("repeater"), [], ["altes-pw"]
+    r.MAIN, r.STATE = "127.0.0.1", str(tmp_path / "hotspot.json")
+
+    def nmcli(*a, timeout=60):
+        calls.append(a)
+        if "--rescan" in a:
+            return 0, "Shelly\\:X:70:\nNachbar:90:WPA2\n", ""
+        if a[-1] == "blindcontrol-setup" and "up" in a:
+            return 4, "", "falsch"
+        if "wifi-sec.psk" in a and "modify" in a:
+            active[0] = a[-1]
+        return 0, active[0] + "\n" if "-g" in a else "blindcontrol-hotspot\n" if "--active" in a else "", ""
+    r.nmcli = nmcli
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), r.Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    monkeypatch.setattr(wifi, "REPEATER_PORT", srv.server_port)
+    real = asyncio.sleep
+    monkeypatch.setattr(wifi.asyncio, "sleep", lambda t: real(0))
+    w = Wifi(Settings({"BC_REPEATER_IP": "127.0.0.1"}))
+    try:
+        assert await w.scan() == [{"ssid": "Shelly:X", "signal": 70, "secured": False}]
+        assert calls[-1][-4:] == ("connection", "up", "id", "blindcontrol-hotspot")
+        with pytest.raises(WifiError, match="falsch"):
+            await w.with_shelly_ap("Shelly:X", "geheim-123", None)
+        assert calls[-1][-4:] == ("connection", "up", "id", "blindcontrol-hotspot")
+        await w.set_password("neu-4711-abc")
+        assert active == ["neu-4711-abc"]
+        with pytest.raises(WifiError, match="lehnt"):
+            await w.radio("connection", "delete", "id", "blindcontrol-lan")
+        n = len(calls)
+        r.MAIN = "192.168.10.2"  # fremder Absender
+        with pytest.raises(WifiError, match="lehnt"):
+            await w.radio("connection", "up", "id", "blindcontrol-hotspot")
+        assert len(calls) == n
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    with pytest.raises(WifiError, match="antwortet nicht"):  # Kabel ab: sofort eine klare Meldung
+        await w.scan()
+    ok = r.allowed
+    assert not ok(["general", "hostname", "x", "y"]) and not ok("connection up") and not ok([]) and not ok(["connection", "up", "id", "x"])
+    assert not ok(["connection", "delete", "id", "blindcontrol-hotspot"]) and not ok(["connection", "modify", "--temporary", "id", "blindcontrol-hotspot", "ipv4.method", "auto"])
+    r.use_password("vom-main-pi-1")  # frisch installierter Repeater uebernimmt es
+    assert active == ["vom-main-pi-1"] and json.load(open(r.STATE))["passwort"] == "vom-main-pi-1"
+    n = len(calls)
+    r.use_password("vom-main-pi-1")
+    r.use_password("kurz")
+    r.use_password(None)
+    assert len(calls) == n + 1 and json.load(open(r.STATE))["passwort"] == "vom-main-pi-1"
+    active[0], r.last_command[0] = "x", -1000.0
+    r.keep_hotspot()
+    assert "up" not in calls[-1]  # laeuft schon
 
 
 def test_sysinfo(tmp_path):
@@ -817,16 +890,13 @@ async def test_system_info(world):
     m, c, dev = world
     s = (await (await c.get("/api/state")).json())["system"]
     assert s["repeater"] is None and s["main"]["version"] and s["main"]["free"] > 0
-    assert (await c.post("/api/repeater/system", json={"temp": 50})).status == 200
+    assert (await c.post("/api/repeater", json={"temp": 50})).status == 200
     assert m.repeater_info is None  # der eigene Rechner zaehlt nicht
-    assert (await c.post("/api/repeater/system", json=[1])).status == 400
+    assert (await c.post("/api/repeater", json=[1])).status == 400
     m.set_repeater_info({"temp": 51, "version": "2.0.1"}, "192.168.10.3")
-    assert m.repeater() is None  # ist kein Lebenszeichen
     m.repeater_alive()
     s = (await (await c.get("/api/state")).json())["system"]["repeater"]
     assert s["temp"] == 51 and s["ip"] == "192.168.10.3"
-    m.forget_repeater()
-    assert m.repeater_info is None
 
 
 async def test_internet(world):

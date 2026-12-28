@@ -186,8 +186,9 @@ function renderPis() {
     ...(S.repeater ? S.system.repeater ? [] : ["Noch keine Werte erhalten"] : [S.repeater == null ? "Hat sich noch nie gemeldet" : "Nicht verbunden"]).map(t => el("div", { class: "item" }, el("span", {}, el("b", {}, "Repeater"), el("small", {}, t)))));
 }
 function alarms() {
-  const list = S.blinds.filter(b => b.online === false || b.error).map(b => [b.name, b.online === false ? `${status(b)}. Hat der Shelly Strom? (${b.ip})` : b.error]);
-  if (S.repeater === false) list.push(["Repeater", "Nicht verbunden. Ist er eingeschaltet, und steckt das LAN-Kabel?", el("button", { onclick: () => confirmBox("Repeater entfernen", "Nur sinnvoll, wenn es keinen zweiten Pi mehr gibt. Meldet er sich wieder, erscheint er von selbst.", "Entfernen", () => api("DELETE", "repeater")) }, "Entfernen")]);
+  const list = [];
+  if (S.repeater === false) list.push(["Repeater", "Nicht verbunden. Ist er eingeschaltet, und steckt das LAN-Kabel? Die Wandtaster gehen weiter."]);
+  for (const b of S.blinds.filter(b => b.online === false || b.error)) list.push([b.name, b.online === false ? `${status(b)}. Hat der Shelly Strom? (${b.ip})` : b.error]);
   if (S.net.ssid && !S.net.wlan && !S.net.lan) list.push(["Internet", `${S.net.ssid} ist nicht erreichbar. Rollläden und Zeitpläne laufen trotzdem.`]);
   for (const [name, i] of pis()) {
     if (i.hot) list.push([name, `Zu heiß (${i.temp} °C). Für Luft sorgen, nicht in die Sonne oder ein geschlossenes Gehäuse.`]);
@@ -209,7 +210,7 @@ function renderAlarm() {
     line(!n ? "none" : seenNow < n ? "bad" : "", "Shellys", n ? `${seenNow} von ${n} verbunden` : "Noch keine angelegt"),
     line(S.repeater == null ? "none" : S.repeater ? "" : "bad", "Repeater", S.repeater == null ? "Hat sich noch nie gemeldet" : S.repeater ? "Verbunden" : "Nicht verbunden"),
     line(net ? "" : S.net.ssid ? "bad" : "none", "Internet", net ? "Verbunden" : "Nicht verbunden, wird nur für Wetter, Uhrzeit und Updates gebraucht"),
-    line(S.net.ip ? "" : "none", "App am Handy", S.net.ip ? `Im selben WLAN: http://${S.net.host} oder http://${S.net.ip}` : "Der Main-Pi ist noch nicht im Heimnetz. LAN-Kabel an den Router oder unter Internet mit dem WLAN verbinden"));
+    line(S.net.ip ? "" : "none", "App am Handy", S.net.ip ? `Im selben WLAN: http://${S.net.host} oder http://${S.net.ip}` : "Der Main-Pi ist noch nicht im Heimnetz. Unter Internet mit dem WLAN verbinden"));
 }
 { // antippen oder herunterziehen
   const bar = $("#alarm-bar"); let y = null, dragged = false;
@@ -218,7 +219,6 @@ function renderAlarm() {
   bar.onpointerup = bar.onpointercancel = () => y = null;
   bar.onclick = () => { if (!dragged) openAlarm($("#alarm-list").hidden); };
 }
-if (kiosk) { const alive = () => fetch("/api/repeater", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).catch(() => {}); alive(); setInterval(alive, 15000); }
 
 /* ---------- Karten ---------- */
 const longDate = (w = "long") => new Date(S.clock.date + "T12:00").toLocaleDateString("de-AT", { weekday: w, day: "numeric", month: "long" });
@@ -436,8 +436,8 @@ async function placeDialog(then) {
 $("#do-place").onclick = () => placeDialog();
 $("#do-net").onclick = () => {
   const n = S.net, scan = () => { dlg.close(); api("POST", "internet/scan", {}); };
-  if (!n.stick) return dialog("Internet", [el("p", {}, n.lan ? "Der Main-Pi ist per Kabel mit dem Internet verbunden." : "Der Main-Pi hat keinen Internetzugang."),
-    el("p", { class: "muted" }, n.lan ? "Mehr ist nicht nötig." : "Verbinde ihn per LAN-Kabel mit dem Router. Für WLAN brauchst du einen USB-WLAN-Stick, weil das eingebaute WLAN den Hotspot für die Shellys bereitstellt.")], []);
+  if (!n.radio) return dialog("Internet", [el("p", {}, n.lan ? "Der Main-Pi ist per Kabel mit dem Internet verbunden." : "Der Main-Pi hat keinen Internetzugang."),
+    el("p", { class: "muted" }, n.lan ? "Mehr ist nicht nötig." : "Das WLAN des Main-Pi ist noch nicht bereit. Bitte kurz warten oder ihn neu starten.")], []);
   dialog("Internet", [el("p", {}, n.wlan ? `Verbunden mit ${n.ssid || "WLAN"}.` : n.ssid ? `${n.ssid} ist gerade nicht erreichbar.` : n.lan ? "Per Kabel verbunden." : "Noch nicht verbunden.")],
     [n.ssid && el("button", { type: "button", class: "danger", onclick: () => { dlg.close(); api("POST", "internet/forget", {}); } }, "Trennen"),
      el("button", { type: "button", class: "primary", onclick: scan }, "WLAN suchen")].filter(Boolean));

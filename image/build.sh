@@ -49,6 +49,7 @@ fi
 
 echo "== BlindControl"
 cp -r --no-preserve=ownership image/files/. "$ROOT/"
+rm -f "$ROOT"/etc/systemd/network/{10-bc-hotspot,11-bc-internet}.link   # Reste bei REUSE
 mkdir -p "$ROOT/opt/blindcontrol/a" "$ROOT/boot/firmware"
 ln -sfn a "$ROOT/opt/blindcontrol/aktuell"
 tar -c --exclude=__pycache__ --owner=0 --group=0 server | tar -x -C "$ROOT/opt/blindcontrol/a"
@@ -71,7 +72,7 @@ id blindcontrol >/dev/null 2>&1 || useradd -r -s /usr/sbin/nologin -d /var/lib/b
 id anzeige >/dev/null 2>&1 || useradd -m -s /usr/sbin/nologin -G video,render,input anzeige
 id pi >/dev/null 2>&1 || useradd -m -s /bin/bash -G sudo pi
 python3 -m compileall -q /opt/blindcontrol/a/server
-systemctl enable bc-setup bc-grow blindcontrol bc-anzeige bc-installer bc-logo bc-usb.path NetworkManager avahi-daemon systemd-timesyncd bc-update.timer
+systemctl enable bc-setup bc-grow blindcontrol bc-anzeige bc-repeater bc-installer bc-logo bc-usb.path NetworkManager avahi-daemon systemd-timesyncd bc-update.timer
 systemctl disable ssh.service ssh.socket
 systemctl mask getty@tty1.service NetworkManager-wait-online.service systemd-networkd.service systemd-networkd.socket \
   systemd-networkd-wait-online.service apt-daily.timer apt-daily-upgrade.timer motd-news.timer

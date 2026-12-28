@@ -12,8 +12,7 @@ import zlib
 
 import drehen
 
-# Der Repeater merkt sich das Logo vom Main-Pi (anzeige.py), sonst gilt das mit der App gelieferte
-LOGOS = ("/var/lib/blindcontrol-anzeige/logo.png", "/opt/blindcontrol/aktuell/server/web/logo.png")
+LOGOS = ("/opt/blindcontrol/aktuell/server/web/logo.png",)
 FB = "/sys/class/graphics/fb0/"
 BACK = (15, 23, 32)
 ERRORS = (OSError, ValueError, TypeError, IndexError, struct.error, zlib.error)

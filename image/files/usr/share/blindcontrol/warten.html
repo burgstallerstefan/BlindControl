@@ -1,10 +1,10 @@
 <!DOCTYPE html><html lang="de"><meta charset="utf-8"><title>Arx</title>
 <style>html{background:#0f1720;color:#eef3f6;font:22px Inter,sans-serif;height:100%}body{height:100%;margin:0;display:grid;place-content:center;text-align:center;cursor:none}img{max-width:70vw;margin-bottom:26px}p{color:#9fb1bf;font-size:17px}</style>
-<div><img src="/var/lib/blindcontrol-anzeige/logo.png" onerror="this.onerror=null;this.src='/opt/blindcontrol/aktuell/server/web/logo.png'" alt="Arx"><br><b id="b" hidden>Verbinde mit der Steuerung …</b><p id="t"></p></div>
+<div><img src="/opt/blindcontrol/aktuell/server/web/logo.png" alt="Arx"><br><b id="b" hidden>Die Steuerung startet …</b><p id="t"></p></div>
 <script>
 const u="http://"+new URLSearchParams(location.search).get("server");let n=0;
 async function go(){try{const c=new AbortController();setTimeout(()=>c.abort(),3000);
 await fetch(u+"/api/ping",{signal:c.signal});location.replace(u+"/?kiosk=1")}
-catch{if(n>3)document.getElementById("b").hidden=false;if(++n>20)document.getElementById("t").textContent="Keine Antwort von "+u.slice(7)+". Läuft der Main-Pi, und steckt das LAN-Kabel?";setTimeout(go,1500)}}
+catch{if(n>3)document.getElementById("b").hidden=false;if(++n>60)document.getElementById("t").textContent="Das dauert ungewöhnlich lange. Hilft Warten nicht, den Pi aus- und wieder einschalten.";setTimeout(go,1500)}}
 go();
 </script></html>

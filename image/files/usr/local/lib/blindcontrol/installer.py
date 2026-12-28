@@ -203,9 +203,11 @@ def install(role, source):
 def sources():
     """Was sich uebernehmen laesst: Einstellungen der Karte und das Backup auf dem Stick."""
     out = []
-    if any(os.path.exists(f"{SAVE}/{n}") for n in ("blindcontrol.json", "Config.json")):
+    backup = backup_content()
+    # Die Liste der ersten Version kommt mit dem Backup mit (take_over), allein fehlte das Hotspot-Passwort
+    if os.path.exists(SAVE + "/blindcontrol.json") or not backup and os.path.exists(SAVE + "/Config.json"):
         out.append("card")
-    if backup_content():
+    if backup:
         out.append("backup")
     return out
 
@@ -279,7 +281,7 @@ def check():
 
 
 def start(role, source=None):
-    if role not in ("server", "anzeige") or source not in (None, "card", "backup", "empty"):
+    if role not in ("server", "repeater") or source not in (None, "card", "backup", "empty"):
         return False
     if source is None:  # ohne Bildschirm: das Naheliegendste
         source = (check() + ["empty"])[0]

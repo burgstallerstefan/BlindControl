@@ -4,12 +4,12 @@
 # Unter http://NAME.local ist die App im Heimnetz erreichbar (klein, ohne Leerzeichen).
 name=arx-home
 
-# server  = Main Application: Hotspot fuer die Shellys und Steuerung
-# anzeige = Repeater Application: Oberflaeche im Vollbild
+# server   = Main Application: Touchscreen, Steuerung, Heimnetz
+# repeater = Repeater Application: Hotspot fuer die Shellys, per LAN-Kabel am Main-Pi
 # installer = installiert vom USB-Stick auf die SD-Karte
 rolle=installer
 
-# Nur fuer den Installer ohne Bildschirm: server oder anzeige eintragen. Die SD-Karte
+# Nur fuer den Installer ohne Bildschirm: server oder repeater eintragen. Die SD-Karte
 # wird dann OHNE NACHFRAGE geloescht und bespielt.
 automatisch=
 
@@ -26,7 +26,7 @@ wlan_land=AT
 
 # LAN-Verbindung zwischen den beiden Pis. Klappt mit direktem Kabel und mit Router.
 server_ip=192.168.10.2
-anzeige_ip=192.168.10.3
+repeater_ip=192.168.10.3
 
 # Bildschirm drehen: 0, 90, 180 oder 270. Gilt, solange in der App nichts anderes gewaehlt ist.
 drehung=0

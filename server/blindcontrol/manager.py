@@ -91,7 +91,7 @@ class Manager:
         self.job_task = None
         self.clock_set = False
         self.last_check = None
-        self.net = {"lan": False, "stick": False, "wlan": False, "ssid": ""}
+        self.net = {"lan": False, "radio": False, "wlan": False, "ssid": ""}
         self.session = None
         self.batch = 0
         self.repeater_seen = None  # letztes Lebenszeichen, monoton
@@ -946,7 +946,7 @@ class Manager:
         try:
             net = await self.wifi.internet()
         except WifiError:
-            net = {"lan": False, "stick": False, "wlan": False}
+            net = {"lan": False, "radio": False, "wlan": False}
         try:
             with open(self.store.internet_path, encoding="utf-8") as f:
                 net["ssid"] = json.load(f)["ssid"]
@@ -973,16 +973,17 @@ class Manager:
         if fresh:
             self.notify()
 
+    def repeater_answer(self, ip):
+        """Der echte Repeater bekommt das gueltige Hotspot-Passwort, ausser es wird gerade geaendert."""
+        if ip == self.s.repeater_ip and not self.job["running"] and self.s.hotspot_password:
+            return {"hotspot": self.s.hotspot_password}
+        return {}
+
     def set_repeater_info(self, d, ip):
         info = clean(d) | {"ip": ip}
         if info != self.repeater_info:
             self.repeater_info = info
             self.notify()
-
-    def forget_repeater(self):
-        self.store.settings["repeater"], self.repeater_seen, self.repeater_info = False, None, None
-        self.store.save()
-        self.notify()
 
     def set_screen(self, d):
         cur = self.store.settings["screen"]

@@ -12,7 +12,7 @@ BOOT = os.environ.get("BC_BOOT", "/boot/firmware")
 ROOT = os.environ.get("BC_ROOT", "")
 DEFAULTS = {"name": "arx-home", "rolle": "server", "hotspot_name": "ShellyAP", "hotspot_passwort": "",
             "hotspot_ip": "192.168.8.1", "hotspot_kanal": "6", "wlan_land": "AT",
-            "server_ip": "192.168.10.2", "anzeige_ip": "192.168.10.3", "drehung": "0",
+            "server_ip": "192.168.10.2", "repeater_ip": "192.168.10.3", "drehung": "0",
             "ssh_passwort": "", "automatisch": ""}
 
 
@@ -30,11 +30,11 @@ def is_ip(v):
 
 CHECKS = {
     "name": lambda v: re.fullmatch("[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?", v),
-    "rolle": lambda v: v in ("server", "anzeige", "installer"),
-    "automatisch": lambda v: v in ("", "server", "anzeige"),
+    "rolle": lambda v: v in ("server", "repeater", "installer"),
+    "automatisch": lambda v: v in ("", "server", "repeater"),
     "hotspot_name": lambda v: 1 <= len(v.encode()) <= 32,
     "hotspot_passwort": lambda v: v == "" or 8 <= len(v) <= 63 and v.isascii(),
-    "hotspot_ip": is_ip, "server_ip": is_ip, "anzeige_ip": is_ip,
+    "hotspot_ip": is_ip, "server_ip": is_ip, "repeater_ip": is_ip,
     "hotspot_kanal": lambda v: v in [str(i) for i in range(1, 14)],
     "wlan_land": lambda v: re.fullmatch("[A-Z]{2}", v),
     "drehung": lambda v: v in ("0", "90", "180", "270"),
@@ -112,12 +112,15 @@ def env_value(v):
 
 def main():
     c = read_config()
-    server = c["rolle"] == "server"
+    server, repeater = c["rolle"] == "server", c["rolle"] == "repeater"
     nm = "/etc/NetworkManager/system-connections/"
     installer = c["rolle"] == "installer"
-    lan_ip = c["server_ip"] if server else c["anzeige_ip"]
+    lan_ip = c["server_ip"] if server else c["repeater_ip"]
     if installer:
         lan_ip = "192.168.10.4"
+    # Der Main-Pi erreicht die Shellys (und neue Shellys unter 192.168.33.1) ueber den Repeater
+    shelly_net = ipaddress.ip_network(c["hotspot_ip"] + "/24", strict=False)
+    routes = f"route1={shelly_net},{c['repeater_ip']}\nroute2=192.168.33.0/24,{c['repeater_ip']}\n" if server else ""
     # Feste Adresse plus zusaetzlich DHCP, falls ein Router vorhanden ist
     write(nm + "blindcontrol-lan.nmconnection", f"""[connection]
 id=blindcontrol-lan
@@ -128,7 +131,7 @@ autoconnect-retries=0
 [ipv4]
 method=auto
 address1={lan_ip}/24
-dhcp-timeout=2147483647
+{routes}dhcp-timeout=2147483647
 may-fail=true
 
 [ipv6]
@@ -136,13 +139,14 @@ method=auto
 may-fail=true
 """, 0o600)
     hotspot = nm + "blindcontrol-hotspot.nmconnection"
-    if server:
+    if server or repeater:  # der Repeater bekommt das gueltige Passwort danach vom Main-Pi
         password = hotspot_password(c["hotspot_passwort"])
+    if repeater:
         write(hotspot, f"""[connection]
 id=blindcontrol-hotspot
 uuid=5f0c1a52-6a0e-4d0b-9f0e-2b1c00000002
 type=wifi
-interface-name=shelly0
+interface-name=funk0
 autoconnect-retries=0
 
 [wifi]
@@ -179,11 +183,12 @@ method=disabled
 id=blindcontrol-internet
 uuid=5f0c1a52-6a0e-4d0b-9f0e-2b1c00000003
 type=wifi
-interface-name=internet0
+interface-name=funk0
 autoconnect-retries=0
 
 [wifi]
 mode=infrastructure
+powersave=2
 ssid={keyfile(ssid).replace(';', chr(92) + ';')}
 """
         if pw:
@@ -196,11 +201,19 @@ ssid={keyfile(ssid).replace(';', chr(92) + ';')}
     elif os.path.exists(ROOT + internet):
         os.remove(ROOT + internet)
 
+    # Die Weiterleitung zu den Shellys regelt der Repeater selbst (repeater.py)
+    own_rules = "/etc/NetworkManager/conf.d/20-repeater.conf"
+    if repeater:
+        write(own_rules, "[main]\nfirewall-backend=none\n")
+    elif os.path.exists(ROOT + own_rules):
+        os.remove(ROOT + own_rules)
+
     nets = f"{c['hotspot_ip']}/24,{c['server_ip']}/24"
     write("/run/blindcontrol/env", "".join(f"{k}={env_value(v)}\n" for k, v in {
         "BC_HOTSPOT_SSID": c["hotspot_name"],
         "BC_HOTSPOT_IP": c["hotspot_ip"], "BC_SCAN_NETS": nets,
-        "BC_IMPORT": "/run/blindcontrol/import.json", "BC_SERVER": "127.0.0.1" if installer else c["server_ip"],
+        "BC_IMPORT": "/run/blindcontrol/import.json", "BC_SERVER": c["server_ip"] if repeater else "127.0.0.1",
+        "BC_REPEATER_IP": c["repeater_ip"],
         "BC_AUTO": c["automatisch"] if installer else "",
         "BC_ROTATE": c["drehung"]}.items()), 0o600)
     try:  # die Boot-Partition ist nur fuer root lesbar

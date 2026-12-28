@@ -133,7 +133,7 @@ class SimWifi:
         self.home = False
 
     async def internet(self):
-        return {"lan": False, "stick": True, "wlan": self.home}
+        return {"lan": False, "radio": True, "wlan": self.home}
 
     async def internet_scan(self):
         await asyncio.sleep(1)

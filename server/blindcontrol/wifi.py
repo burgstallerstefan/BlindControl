@@ -1,13 +1,20 @@
-"""Hotspot und WLAN ueber NetworkManager. Ohne Shell, daher keine Befehlseinschleusung."""
+"""WLAN ueber NetworkManager: Heimnetz am Main-Pi, Hotspot fuer die Shellys am Repeater. Ohne Shell, daher keine Befehlseinschleusung."""
 import asyncio
 import re
 
+import aiohttp
+
 SETUP_CON = "blindcontrol-setup"
 INTERNET_CON = "blindcontrol-internet"
+REPEATER_PORT = 8011
 
 
 class WifiError(Exception):
     pass
+
+
+class RepeaterGone(WifiError):
+    """Ohne Repeater gar nicht erst anfangen."""
 
 
 def split_terse(line):
@@ -41,9 +48,28 @@ class Wifi:
             raise WifiError(err.decode(errors="replace").strip() or "WLAN-Fehler")
         return out.decode(errors="replace")
 
+    async def radio(self, *args, timeout=60):
+        """nmcli auf dem Repeater, dort ist der Hotspot. repeater.py fuehrt nur die hier benoetigten Befehle aus."""
+        if not self.s.repeater_ip:
+            return await self.nmcli(*args, timeout=timeout)
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout + 15, connect=8)) as s:
+                async with s.post(f"http://{self.s.repeater_ip}:{REPEATER_PORT}/nmcli",
+                                  json={"args": args, "timeout": timeout}) as r:
+                    if r.status != 200:
+                        raise WifiError("Der Repeater lehnt den Befehl ab")
+                    d = await r.json()
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+            raise RepeaterGone("Der Repeater antwortet nicht. Ist er eingeschaltet, und steckt das LAN-Kabel?") from None
+        if d["code"]:
+            raise WifiError(d["err"] or "WLAN-Fehler")
+        return d["out"]
+
     async def hotspot_down(self):
         try:
-            await self.nmcli("connection", "down", "id", self.s.hotspot_con)
+            await self.radio("connection", "down", "id", self.s.hotspot_con)
+        except RepeaterGone:
+            raise
         except WifiError:
             pass  # war schon aus
 
@@ -51,7 +77,7 @@ class Wifi:
         last = None
         for _ in range(5):
             try:
-                await self.nmcli("--wait", "30", "connection", "up", "id", self.s.hotspot_con)
+                await self.radio("--wait", "30", "connection", "up", "id", self.s.hotspot_con)
                 return
             except WifiError as e:
                 last = e
@@ -64,10 +90,10 @@ class Wifi:
         rows = [(split_terse(line) + [""] * 4)[:4] for line in out.splitlines()]
         with open("/proc/net/route", encoding="ascii") as f:
             default = default_route_devices(f.read())
-        stick = next((r for r in rows if r[0] == self.s.internet_iface), None)
+        radio = next((r for r in rows if r[0] == self.s.internet_iface), None)
         return {"lan": any(r[1] == "ethernet" and r[0] in default for r in rows),
-                "stick": stick is not None,
-                "wlan": bool(stick and stick[2] == "connected")}
+                "radio": radio is not None,
+                "wlan": bool(radio and radio[2] == "connected")}
 
     async def internet_scan(self):
         out = await self.nmcli("-t", "-f", "SSID,SIGNAL,SECURITY", "device", "wifi", "list",
@@ -82,7 +108,8 @@ class Wifi:
     async def internet_connect(self, ssid, password):
         await self.internet_forget()
         args = ["connection", "add", "save", "no", "type", "wifi", "con-name", INTERNET_CON,
-                "ifname", self.s.internet_iface, "ssid", ssid]
+                "ifname", self.s.internet_iface, "ssid", ssid,
+                "connection.autoconnect-retries", "0", "802-11-wireless.powersave", "2"]
         if password:
             args += ["wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", password]
         await self.nmcli(*args)
@@ -100,7 +127,7 @@ class Wifi:
 
     async def set_password(self, password):
         """Startet den Hotspot mit neuem Passwort. Dauerhaft wird es beim Systemstart aus hotspot.json."""
-        await self.nmcli("connection", "modify", "--temporary", "id", self.s.hotspot_con,
+        await self.radio("connection", "modify", "--temporary", "id", self.s.hotspot_con,
                          "wifi-sec.psk", password)
         await self.hotspot_down()
         await asyncio.sleep(2)
@@ -114,7 +141,7 @@ class Wifi:
             await asyncio.sleep(2)
             for _ in range(3):
                 try:
-                    out = await self.nmcli("-t", "-f", "SSID,SIGNAL,SECURITY", "device", "wifi",
+                    out = await self.radio("-t", "-f", "SSID,SIGNAL,SECURITY", "device", "wifi",
                                            "list", "ifname", self.s.wifi_iface, "--rescan", "yes")
                 except WifiError:
                     await asyncio.sleep(3)
@@ -139,11 +166,11 @@ class Wifi:
                     "ifname", self.s.wifi_iface, "ssid", ssid, "autoconnect", "no", "ipv6.method", "disabled"]
             if password:
                 args += ["wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", password]
-            await self.nmcli(*args)
+            await self.radio(*args)
             last = None
             for _ in range(3):
                 try:
-                    await self.nmcli("--wait", "45", "connection", "up", "id", SETUP_CON)
+                    await self.radio("--wait", "45", "connection", "up", "id", SETUP_CON)
                     break
                 except WifiError as e:
                     last = e
@@ -153,7 +180,7 @@ class Wifi:
             return await action("192.168.33.1")
         finally:
             try:
-                await self.nmcli("connection", "delete", "id", SETUP_CON)
+                await self.radio("connection", "delete", "id", SETUP_CON)
             except WifiError:
                 pass
             await self.hotspot_up()

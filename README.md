@@ -4,10 +4,11 @@ Rollladensteuerung für Shelly Plus 2PM mit zwei Raspberry Pis.
 
 | | Main Application | Repeater Application |
 |---|---|---|
-| Aufgabe | Hotspot für die Shellys, Steuerung, Zeitpläne | Touchscreen mit derselben Oberfläche im anderen Stockwerk |
+| Aufgabe | Touchscreen mit der App, Steuerung, Zeitpläne, Heimnetz (eingebautes WLAN) | Hotspot für die Shellys (eingebautes WLAN) |
+| Aufstellort | wo bedient wird, z. B. Erdgeschoss | nahe bei den Shellys, z. B. Dachboden |
 | Adresse im LAN | 192.168.10.2 | 192.168.10.3 |
 
-Beide sind per LAN verbunden, direkt oder über einen Router. Alles startet nach dem Einschalten von selbst.
+Beide sind mit einem LAN-Kabel direkt verbunden. Der Main-Pi erreicht die Shellys über den Repeater (NAT) und lässt ihn die WLAN-Befehle zum Einrichten neuer Shellys ausführen. Ohne Repeater gehen nur die Wandtaster. Alles startet nach dem Einschalten von selbst.
 
 ## Installieren
 
@@ -15,11 +16,11 @@ Ein USB-Stick genügt für beide Pis. Ausführlich mit Bildern: [Anleitung](anle
 
 1. `arx-installer.img.xz` aus dem [neuesten Release](https://github.com/burgstallerstefan/BlindControl/releases/latest) laden (GitHub Actions baut sie bei jedem Stand, das dauert nach dem Release noch etwas) und mit dem [Raspberry Pi Imager](https://www.raspberrypi.com/software/) („Eigenes Image“) auf einen USB-Stick schreiben. **Der Inhalt des Sticks wird gelöscht.** Die Frage nach Anpassungen mit „Nein“ beantworten.
 2. Den Pi **ohne SD-Karte** vom Stick starten. Steckt eine alte Karte mit System, startet der Pi sonst von ihr.
-3. Wenn der Installer es verlangt, die SD-Karte einstecken, **Main Application** (Hotspot und Steuerung) oder **Repeater Application** (Touchscreen im anderen Stockwerk) wählen und bestätigen. **Die SD-Karte wird gelöscht.** Bei der Main Application fragt der Installer, womit sie starten soll: mit den **bisherigen Einstellungen** der Karte (werden vorher auf den Stick gesichert), mit einem **Backup vom Stick** (Datei `backup.zip` auf `BCSTICK`) oder **leer**.
+3. Wenn der Installer es verlangt, die SD-Karte einstecken, **Main Application** (Touchscreen und Steuerung) oder **Repeater Application** (Hotspot für die Shellys) wählen und bestätigen. **Die SD-Karte wird gelöscht.** Bei der Main Application fragt der Installer, womit sie starten soll: mit den **bisherigen Einstellungen** der Karte (werden vorher auf den Stick gesichert), mit einem **Backup vom Stick** (Datei `backup.zip` auf `BCSTICK`) oder **leer**.
 4. Stick abziehen. Der Pi startet von selbst neu, diesmal von der SD-Karte.
 5. Dasselbe am zweiten Pi.
 
-Auf dem Laufwerk `BCSTICK` liegt `blindcontrol.txt` mit Hotspot, IP-Adressen, Bildschirmdrehung und SSH. Änderungen dort gelten für jede Installation. Nach der Installation liegt dieselbe Datei auf der SD-Karte (`BCBOOT`). Ohne Bildschirm: `automatisch=server` eintragen, oder von einem PC im selben Netz `http://192.168.10.4` öffnen.
+Auf dem Laufwerk `BCSTICK` liegt `blindcontrol.txt` mit Hotspot, IP-Adressen, Bildschirmdrehung und SSH. Änderungen dort gelten für jede Installation. Nach der Installation liegt dieselbe Datei auf der SD-Karte (`BCBOOT`). Ohne Bildschirm: `automatisch=repeater` (oder `server`) eintragen, oder von einem PC im selben Netz `http://192.168.10.4` öffnen.
 
 ### Pi 3B startet nicht vom Stick?
 
@@ -54,9 +55,9 @@ Ohne Internet muss die Uhr nach einem Stromausfall unter „Zeitpläne“ gestel
 
 **Bildschirm drehen:** *Einstellungen → Bildschirm drehen* dreht Bild und Berührung am Touchscreen, auch dauerhaft nach einem Neustart.
 
-**Am Handy:** Hängt der Main-Pi im Heimnetz (LAN-Kabel am Router oder USB-WLAN-Stick), öffnet jedes Handy im selben WLAN `http://arx-home.local`. Kennt ein Gerät den Namen nicht, geht die IP-Adresse unter *Einstellungen → Verbindungen*. Der Name lässt sich in `blindcontrol.txt` ändern (`name=`).
+**Am Handy:** Ist der Main-Pi unter *Einstellungen → Internet* mit dem Heim-WLAN verbunden, öffnet jedes Handy im selben WLAN `http://arx-home.local`. Kennt ein Gerät den Namen nicht, geht die IP-Adresse unter *Einstellungen → Verbindungen*. Der Name lässt sich in `blindcontrol.txt` ändern (`name=`).
 
-**Logo beim Hochfahren:** `server/web/logo.png` (PNG mit 8 Bit je Farbe, am besten 880 Pixel breit) kommt mit den Updates auf beide Pis. Alle Fassungen des Logos liegen in `logo/`.
+**Logo beim Hochfahren:** `server/web/logo.png` (PNG mit 8 Bit je Farbe, am besten 880 Pixel breit) kommt mit den Updates auf den Main-Pi. Alle Fassungen des Logos liegen in `logo/`.
 
 Unter *Einstellungen → Raspberry Pis* stehen für beide Pis Temperatur, Stromversorgung, Version, Laufzeit, freier Speicher, RAM und IP-Adresse. Ab 80 °C und bei Unterspannung erscheint eine Störung.
 
@@ -66,9 +67,9 @@ Unter *Einstellungen → Raspberry Pis* stehen für beide Pis Temperatur, Stromv
 
 ## Internet und Updates
 
-Das eingebaute WLAN des Main-Pi ist mit dem Hotspot belegt. Ins Internet kommt er per LAN-Kabel vom Router oder mit einem USB-WLAN-Stick, der unter *Einstellungen → Internet* verbunden wird.
+Der Main-Pi verbindet sich mit seinem eingebauten WLAN mit dem Heimnetz: *Einstellungen → Internet*.
 
-Jeder Push auf `main` läuft durch die Tests und wird danach von GitHub Actions als neue Version veröffentlicht. Der Main-Pi sieht alle fünf Minuten nach und spielt sie sofort ein, außer es fährt gerade ein Rollladen. Dabei gibt es zwei Plätze (A/B): Die neue Version kommt in den freien Platz. Startet sie nicht sauber, läuft automatisch die vorige weiter. Der Repeater zeigt immer die Oberfläche des Main-Pi und ist damit ebenfalls aktuell. Abschalten: *Einstellungen → Automatische Updates*.
+Jeder Push auf `main` läuft durch die Tests und wird danach von GitHub Actions als neue Version veröffentlicht. Der Main-Pi sieht alle fünf Minuten nach und spielt sie sofort ein, außer es fährt gerade ein Rollladen. Dabei gibt es zwei Plätze (A/B): Die neue Version kommt in den freien Platz. Startet sie nicht sauber, läuft automatisch die vorige weiter. Der Repeater behält die bei der Installation aufgespielte Version. Abschalten: *Einstellungen → Automatische Updates*.
 
 Aktualisiert wird die Anwendung, nicht das Linux darunter. Dafür den Installer neu ausführen; die Einstellungen bleiben erhalten.
 
@@ -91,7 +92,7 @@ Dann `http://localhost:8080` öffnen. Fünf vorhandene und zwei neue Shellys sin
 
 Es gibt keine Anmeldung: Wer im LAN oder im Hotspot ist, kann die Rollläden bedienen.
 
-Das Hotspot-Passwort steht nicht in diesem Repo, sondern nur auf dem Main-Pi. Ohne Vorgabe wird beim ersten Start ein zufälliges erzeugt. Sollen bereits eingerichtete Shellys den Hotspot wiederfinden, muss ihr bisheriges Passwort einmal in `blindcontrol.txt` unter `hotspot_passwort` stehen (oder beim Bauen in der Umgebungsvariable `HOTSPOT_PASSWORT`).
+Das Hotspot-Passwort steht nicht in diesem Repo, sondern nur auf dem Main-Pi und dem Repeater, der es vom Main-Pi bekommt. Ohne Vorgabe wird beim ersten Start ein zufälliges erzeugt. Sollen bereits eingerichtete Shellys den Hotspot wiederfinden, muss ihr bisheriges Passwort einmal in `blindcontrol.txt` unter `hotspot_passwort` stehen (oder beim Bauen in der Umgebungsvariable `HOTSPOT_PASSWORT`).
 
 **Ändern:** *Einstellungen → Hotspot-Passwort*. Das neue Passwort geht zuerst an alle Shellys, danach startet der Hotspot damit neu. Kommt ein Shelly nicht wieder, gilt das alte weiter. Alle Shellys müssen dabei eingeschaltet sein. Das Passwort aus der ersten Version steht noch in der Git-Historie und sollte deshalb nicht weiter verwendet werden.
 

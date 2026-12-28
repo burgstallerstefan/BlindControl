@@ -1,8 +1,0 @@
-# Eingebautes WLAN des Pi: Hotspot fuer die Shellys
-[Match]
-Type=wlan
-Driver=brcmfmac
-
-[Link]
-NamePolicy=
-Name=shelly0

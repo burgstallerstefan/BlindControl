@@ -290,26 +290,14 @@ async def location(request):
 
 
 @routes.post("/api/repeater")
-async def repeater_alive(request):
-    """Lebenszeichen des Touchscreens. Ein abgezogenes Kabel faellt so nach einer Minute auf."""
-    if request.remote not in ("127.0.0.1", "::1"):
-        request.app[MGR].repeater_alive()
-    return ok()
-
-
-@routes.post("/api/repeater/system")
-async def repeater_system(request):
-    """Temperatur und Co. des zweiten Pi. Zaehlt nicht als Lebenszeichen, das gibt nur die laufende Oberflaeche."""
-    d = await body(request)
-    if request.remote not in ("127.0.0.1", "::1"):
-        request.app[MGR].set_repeater_info(d, request.remote)
-    return ok()
-
-
-@routes.delete("/api/repeater")
-async def repeater_forget(request):
-    request.app[MGR].forget_repeater()
-    return ok()
+async def repeater(request):
+    """Lebenszeichen mit Temperatur und Co. Ein abgezogenes Kabel faellt so nach einer Minute auf."""
+    d, m = await body(request), request.app[MGR]
+    if request.remote in ("127.0.0.1", "::1"):
+        return ok()
+    m.set_repeater_info(d, request.remote)
+    m.repeater_alive()
+    return ok(**m.repeater_answer(request.remote))
 
 
 @routes.put("/api/screen")

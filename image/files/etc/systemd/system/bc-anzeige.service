@@ -2,7 +2,7 @@
 Description=BlindControl Anzeige
 After=bc-setup.service systemd-user-sessions.service dbus.socket systemd-logind.service getty@tty1.service
 Requires=bc-setup.service
-ConditionPathExists=|/run/blindcontrol/rolle-anzeige
+ConditionPathExists=|/run/blindcontrol/rolle-server
 ConditionPathExists=|/run/blindcontrol/rolle-installer
 StartLimitIntervalSec=0
 

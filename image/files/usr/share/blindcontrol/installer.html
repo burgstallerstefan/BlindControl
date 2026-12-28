@@ -16,14 +16,14 @@ button:active{background:#344553}button:disabled{opacity:.4}
 .err{color:#ff9a8a}
 </style></head><body><main>
 <section id="wahl"><h1>Was möchtest du installieren?</h1><p>Wird auf die SD-Karte dieses Pi installiert.</p>
- <div class="two"><button data-r="server"><b>Main Application</b><span>Hotspot für die Shellys, Steuerung und Zeitpläne</span></button>
- <button data-r="anzeige"><b>Repeater Application</b><span>Touchscreen mit der Oberfläche im anderen Stockwerk</span></button></div><div id="card"></div></section>
+ <div class="two"><button data-r="server"><b>Main Application</b><span>Touchscreen, Steuerung und Heimnetz, zum Beispiel im Erdgeschoss</span></button>
+ <button data-r="repeater"><b>Repeater Application</b><span>Hotspot für die Shellys, zum Beispiel im Dachboden</span></button></div><div id="card"></div></section>
 <section id="frage" hidden><h1 id="q"></h1><p id="qt"></p><div class="src" id="src"></div><div class="end"><button id="no">Zurück</button><button id="yes" class="main">Löschen und installieren</button></div></section>
 <section id="laeuft" hidden><h1>Installation läuft</h1><p>Bitte nicht ausschalten und nichts abziehen.</p><div class="bar"><i id="bar"></i></div><div id="txt"></div></section>
 <section id="fertig" hidden><h1>Fertig installiert</h1><p id="kept"></p><p>Jetzt den USB-Stick abziehen. Der Pi startet danach von selbst neu.</p><div class="end"><button id="re">Neu starten</button></div></section>
 <section id="fehler" hidden><h1>Installation fehlgeschlagen</h1><p class="err" id="err"></p><div class="end"><button id="again" class="main">Noch einmal versuchen</button></div></section>
 </main><script>
-const $=i=>document.getElementById(i),N={server:"Main Application",anzeige:"Repeater Application"};let role="",ask=false,retry=false,S={};
+const $=i=>document.getElementById(i),N={server:"Main Application",repeater:"Repeater Application"};let role="",ask=false,retry=false,S={};
 const post=(p,d)=>fetch("/api/"+p,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(d||{})}).then(poll);
 function draw(){let v=S.step;if(v==="fehler"&&retry)v="wahl";if(v==="wahl"&&ask)v="frage";
 for(const s of ["wahl","frage","laeuft","fertig","fehler"])$(s).hidden=s!==v;

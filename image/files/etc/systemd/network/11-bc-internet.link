@@ -1,8 +1,0 @@
-# WLAN-Stick: Verbindung ins Internet
-[Match]
-Type=wlan
-Driver=!brcmfmac
-
-[Link]
-NamePolicy=
-Name=internet0

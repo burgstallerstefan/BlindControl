@@ -136,7 +136,7 @@ const JPG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwY
   await story("Sperrbildschirm: Tipp weckt nur auf", async () => {
     await call("POST", "photos", { jpeg: JPG }); await until(async () => (await state()).photos.length === 1, "Foto");
     await touch.waitForTimeout(400); await touch.evaluate(() => { touched = Date.now() - 6 * 60000; }); await touch.waitForSelector("#lock:visible");
-    let posts = 0; const count = r => { if (r.method() === "POST" && !r.url().endsWith("/repeater")) posts++; }; touch.on("request", count);
+    let posts = 0; const count = r => { if (r.method() === "POST") posts++; }; touch.on("request", count);
     await touch.mouse.click(790, 64); await touch.waitForSelector("#lock", { state: "hidden" }); await touch.waitForTimeout(400); touch.off("request", count); eq(posts, 0, "Befehle beim Aufwecken");
   });
   await story("Internet: falsches, dann richtiges Passwort", async () => {
@@ -169,15 +169,15 @@ const JPG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwY
   });
   await story("Raspberry Pis: Werte beider Geraete, Warnung bei Hitze und schwachem Netzteil", async () => {
     const ip = Object.values(os.networkInterfaces()).flat().find(i => i.family === "IPv4" && !i.internal).address, far = U.replace("127.0.0.1", ip);
-    const send = (p, d) => fetch(`${far}/api/repeater${p}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(d) });
+    const send = d => fetch(`${far}/api/repeater`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(d) });
     const info = { temp: 52, uptime: 266400, mem: 41, free: 11.2, total: 14.8, model: "Raspberry Pi 3 Model B Rev 1.2", version: "2.0.11", hot: false, low: false };
     await nav(touch, "setup"); await nav(phone, "setup"); await touch.waitForSelector("#pis >> text=Main-Pi");
-    await send("", {}); await touch.waitForSelector("#pis >> text=Noch keine Werte"); await send("/system", info);
+    await touch.waitForSelector("#pis >> text=Hat sich noch nie gemeldet"); await send(info);
     for (const p of [touch, phone]) for (const t of ["52 °C", "In Ordnung", "3 Tage", "11,2 von 14,8 GB", "41 %", "2.0.11", ip]) await p.waitForSelector(`#pis .pi:nth-child(2) >> text=${t}`);
-    await send("/system", { ...info, temp: 83, hot: true, low: true }); await phone.waitForSelector("#alarm-text >> text=Störungen"); await phone.click("#alarm-bar");
+    await send({ ...info, temp: 83, hot: true, low: true }); await phone.waitForSelector("#alarm-text >> text=Störungen"); await phone.click("#alarm-bar");
     await phone.waitForSelector("#alarm-list >> text=Zu heiß (83 °C)"); await phone.waitForSelector("#alarm-list >> text=Zu wenig Strom"); await phone.click("#alarm-bar");
     if (OUT) for (const [p, n] of [[touch, "touch"], [phone, "handy"]]) { await p.locator("#pis").scrollIntoViewIfNeeded(); await p.screenshot({ path: `${OUT}/pis-${n}.png` }); }
-    await send("/system", info); await until(async () => !(await phone.locator("#pis .bad").count()), "Warnung weg");
+    await send(info); await until(async () => !(await phone.locator("#pis .bad").count()), "Warnung weg");
   });
   await story("Seiten passen auf alle Bildschirmgroessen", async () => {
     for (const [w, h] of [[800, 480], [1024, 600], [1280, 800], [1920, 1080], [360, 640]]) { await phone.setViewportSize({ width: w, height: h });
