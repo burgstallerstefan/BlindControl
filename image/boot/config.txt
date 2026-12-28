@@ -14,3 +14,8 @@ disable_overscan=1
 disable_splash=1
 # Bild auch dann ausgeben, wenn der Bildschirm erst spaeter eingeschaltet wird
 hdmi_force_hotplug=1
+
+# WLAN-Chip bei jedem Versuch sauber neu einschalten
+[pi3]
+dtoverlay=arx-funk
+[all]

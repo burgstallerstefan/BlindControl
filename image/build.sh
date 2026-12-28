@@ -86,7 +86,7 @@ rm -f "$ROOT"/etc/ssh/ssh_host_*      # jeder Pi erzeugt eigene Schluessel
 ln -sf ../run/systemd/resolve/stub-resolv.conf "$ROOT/etc/resolv.conf"
 echo uninitialized > "$ROOT/etc/machine-id"
 cp image/boot/config.txt image/boot/cmdline.txt "$BOOT/"
-cp image/boot/overlays/arx-touch.dtbo "$BOOT/overlays/"
+cp image/boot/overlays/arx-*.dtbo "$BOOT/overlays/"
 
 echo "== Images"
 BOOT_MB=256

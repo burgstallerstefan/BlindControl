@@ -1,0 +1,31 @@
+// WLAN-Chip des Pi 3: Linux schaltet ihn vor jedem Verbindungsaufbau selbst aus und wieder ein, so wie es
+// der Standard-Kernel tut (bcm2837-rpi-3-b.dts, wifi_pwrseq). Ohne das bleibt ein Chip, der beim Start haengt
+// ("mmc1: error -110 whilst initialising SDIO card"), bis zum Ziehen des Netzteils weg.
+// Uebersetzen: dtc -@ -I dts -O dtb -o arx-funk.dtbo arx-funk.dts
+/dts-v1/;
+/plugin/;
+
+/ {
+	compatible = "brcm,bcm2835";
+
+	fragment@0 {
+		target-path = "/";
+		__overlay__ {
+			arx_funk: arx-funk {
+				compatible = "mmc-pwrseq-simple";
+				reset-gpios = <&expgpio 1 1>; /* WL_ON, aktiv low = Reset */
+				clocks = <&clocks 40>; /* GP2: 32-kHz-Takt des Chips */
+				clock-names = "ext_clock";
+				post-power-on-delay-ms = <200>;
+				power-off-delay-us = <100000>;
+			};
+		};
+	};
+
+	fragment@1 {
+		target = <&mmcnr>;
+		__overlay__ {
+			mmc-pwrseq = <&arx_funk>;
+		};
+	};
+};

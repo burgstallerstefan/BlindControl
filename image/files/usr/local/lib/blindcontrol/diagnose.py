@@ -31,7 +31,10 @@ COMMANDS = {
 FILES = ["/proc/cmdline", "/proc/device-tree/model", "/proc/bus/input/devices", "/proc/interrupts",
          "/boot/firmware/config.txt", "/run/blindcontrol/funk.txt", "/sys/class/thermal/thermal_zone0/temp",
          "/sys/class/hwmon/hwmon*/in0_lcrit_alarm", "/sys/class/net/*/operstate", "/sys/class/rfkill/*/soft",
-         "/sys/class/rfkill/*/hard", "/sys/bus/sdio/devices/*/uevent", "/sys/bus/platform/devices/*.mmcnr/uevent"]
+         "/sys/class/rfkill/*/hard", "/sys/bus/sdio/devices/*/uevent", "/sys/bus/platform/devices/*.mmcnr/uevent",
+         "/proc/device-tree/soc/firmware/expgpio/gpio-line-names", "/sys/kernel/debug/gpio", "/sys/kernel/debug/clk/clk_summary",
+         "/sys/kernel/debug/mmc*/ios", "/sys/kernel/debug/mmc*/err_stats", "/sys/kernel/debug/pinctrl/*/pinmux-pins",
+         "/sys/kernel/debug/pinctrl/*/pins"]
 
 
 def secrets():

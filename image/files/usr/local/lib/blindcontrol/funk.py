@@ -66,13 +66,15 @@ def report(text):
 def main():
     subprocess.run(["rfkill", "unblock", "wifi"], check=False) if os.path.exists("/usr/sbin/rfkill") else None
     found = wait(25)
-    for driver in ("mmc-bcm2835", "sdhci-iproc"):
+    if not found and glob.glob("/sys/bus/sdio/devices/*"):
+        found = wait(60)  # der Chip ist da, der Treiber laedt noch
+    for driver in ("sdhci-iproc", "mmc-bcm2835") * 2:
         if found:
             break
         report("wird gesucht …")
         subprocess.run(["modprobe", "bcm2835_mmc"], check=False)
         rebind(driver)
-        found = wait(15)
+        found = wait(25)
     if "funk0" in rename(found):
         return report("bereit")
     report(reason(subprocess.run(["dmesg"], capture_output=True, text=True, check=False).stdout))
