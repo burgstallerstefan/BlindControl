@@ -1,0 +1,61 @@
+"""Backup: eine ZIP-Datei mit Rolllaeden, Zeitplaenen, Einstellungen, Fotos und Hotspot-Passwort."""
+import json
+import os
+import zipfile
+
+from .screen import MAX_PHOTOS, MAX_SIZE, NAME
+from .store import new_blind, parse_import
+
+SETTINGS = "einstellungen.json"
+MAX_UPLOAD = 200 * 2**20
+
+
+def write_backup(path, store, photos):
+    with zipfile.ZipFile(path, "w") as z:
+        d = store.dump() | {"format": "blindcontrol-backup"}
+        hotspot = store.load_hotspot()
+        if hotspot:
+            d["hotspot"] = {k: hotspot[k] for k in ("passwort", "quelle") if k in hotspot}
+        z.writestr(SETTINGS, json.dumps(d, ensure_ascii=False, indent=2), zipfile.ZIP_DEFLATED)
+        for name in photos.names():
+            z.write(photos.path(name), "fotos/" + name)
+
+
+def read_backup(path):
+    """Prueft alles, bevor irgendetwas ersetzt wird."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            if z.getinfo(SETTINGS).file_size > 5 * 2**20:
+                raise ValueError
+            d = json.loads(z.read(SETTINGS))
+            if d.get("format") != "blindcontrol-backup":
+                raise ValueError
+            raw = {b["ip"]: b for b in d["blinds"]}
+            blinds = []
+            for it in parse_import(d["blinds"]):
+                b = new_blind(it["name"], it["ip"], it["up"], it["down"], it["mac"])
+                b["id"] = str(raw[it["ip"]].get("id") or b["id"])[:32]
+                blinds.append(b)
+            if len({b["id"] for b in blinds}) != len(blinds):
+                raise ValueError
+            photos = [i.filename for i in z.infolist() if i.filename.startswith("fotos/")
+                      and NAME.fullmatch(i.filename[6:]) and i.file_size <= MAX_SIZE][:MAX_PHOTOS]
+            schedules, settings, hotspot = d.get("schedules", []), d.get("settings", {}), d.get("hotspot") or {}
+            if not (isinstance(schedules, list) and isinstance(settings, dict) and isinstance(hotspot, dict)):
+                raise ValueError
+            return {"blinds": blinds, "schedules": schedules, "settings": settings, "hotspot": hotspot, "photos": photos}
+    except (zipfile.BadZipFile, KeyError, ValueError, TypeError, AttributeError, OSError):
+        raise ValueError("Das ist kein gültiges BlindControl-Backup") from None
+
+
+def restore_photos(path, names, photos):
+    for old in photos.names():
+        photos.remove(old)
+    with zipfile.ZipFile(path) as z:
+        for n in names:
+            data = z.read(n)
+            if data.startswith(b"\xff\xd8\xff"):
+                target = photos.path(n[6:])
+                with open(target + ".tmp", "wb") as f:
+                    f.write(data)
+                os.replace(target + ".tmp", target)

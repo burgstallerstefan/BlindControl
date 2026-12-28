@@ -1,0 +1,161 @@
+/* User Stories im echten Browser gegen den Simulator (BC_SIM=1).
+   Aufruf: node tests/stories.js http://127.0.0.1:8095 [Bilderordner] */
+const { chromium } = require("playwright"), fs = require("fs"), os = require("os"), path = require("path");
+const U = process.argv[2], OUT = process.argv[3];
+const state = async () => (await fetch(U + "/api/state")).json();
+const call = (m, p, d) => fetch(U + "/api/" + p, { method: m, headers: { "Content-Type": "application/json" }, body: d ? JSON.stringify(d) : "{}" });
+const until = async (f, what, ms = 25000) => { for (const t = Date.now(); Date.now() - t < ms;) { const r = await f(); if (r) return r; await new Promise(r => setTimeout(r, 150)); } throw Error("Zeit abgelaufen: " + what); };
+const eq = (a, b, what) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw Error(`${what}: ${JSON.stringify(a)} statt ${JSON.stringify(b)}`); };
+const jobDone = () => until(async () => !(await state()).job.running, "Vorgang", 45000);
+const blind = async n => (await state()).blinds.find(b => b.name === n);
+const JPG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==";
+
+(async () => {
+  const b = await chromium.launch(); let failed = 0; const errors = [];
+  const open = async (kiosk, w, h) => {
+    const p = await b.newPage({ viewport: { width: w, height: h }, acceptDownloads: true }); p.setDefaultTimeout(6000);
+    p.on("pageerror", e => errors.push(e.message)); p.on("console", m => m.type() === "error" && !/Failed to load resource/.test(m.text()) && errors.push(m.text()));
+    await p.goto(U + (kiosk ? "/?kiosk=1" : "/")); await p.waitForSelector("#time:not(:text('--:--'))"); return p;
+  };
+  const touch = await open(true, 1024, 600), phone = await open(false, 390, 844);
+  const nav = (p, v) => p.click(`nav [data-view=${v}]`);
+  const story = async (name, f) => {
+    const n = errors.length, t = Date.now();
+    try { await f(); if (errors.length > n) throw Error("JS-Fehler: " + errors.slice(n).join("; ")); console.log(`ok     ${name} (${((Date.now() - t) / 1000).toFixed(1)} s)`); }
+    catch (e) {
+      failed++; console.log(`FEHLER ${name}: ${e.message.split("\n")[0]}`);
+      if (OUT) { await touch.screenshot({ path: `${OUT}/story-${failed}-touch.png` }); await phone.screenshot({ path: `${OUT}/story-${failed}-handy.png` }); }
+      for (const p of [touch, phone]) await p.evaluate(() => { lockOff(); dlg.close(); });
+    }
+  };
+  const type = async (p, text) => { for (const ch of text) await p.locator("#kbd button", { hasText: new RegExp("^" + ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$", "i") }).first().dispatchEvent("pointerdown"); };
+
+  await story("Neuling: leeres System fuehrt zur Einrichtung", async () => {
+    await touch.waitForSelector("#empty:visible"); await touch.click("#empty-add"); await touch.click("text=Shelly ist schon im Netz"); await jobDone();
+    await until(async () => await touch.locator("#results .row").count() === 5, "5 gefundene Shellys");
+  });
+  const measure = async (p, sec) => { for (const end of ["oben", "unten", "oben"]) { await p.click("#dlg >> text=Fahrt starten"); await p.waitForTimeout(sec * 1000); await p.click(`#dlg >> text=Ist ganz ${end}`); } };
+  await story("Shelly anlegen, erkennen, benennen (Bildschirmtastatur), Zeiten messen", async () => {
+    await touch.locator("#results .row").filter({ hasText: "127.0.8.2" }).locator("text=Anlegen").click();
+    await touch.click("#dlg >> text=Kurz runter"); await touch.waitForSelector("#toast.show >> text=Fährt 1,5 Sekunden"); await touch.waitForTimeout(1700);
+    await touch.click("#dlg >> text=Zeiten messen"); await touch.waitForSelector("#toast.show >> text=Bitte einen Namen");
+    await touch.locator("#dlg input").click(); await touch.evaluate(() => { shift = true; drawKeyboard(); }); await type(touch, "küche"); eq(await touch.locator("#dlg input").inputValue(), "Küche", "Tastatur");
+    await touch.click("#dlg >> text=Zeiten messen"); await measure(touch, 2); await touch.click("#dlg >> text=Speichern");
+    const k = await until(async () => { const k = await blind("Küche"); return k && k.up < 4 && k; }, "Küche"); if (!(k.up >= 1.9 && k.down >= 1.9 && k.down < 3)) throw Error(`gemessen ${k.up}/${k.down}`);
+    await call("PATCH", "blinds/" + k.id, { up: 4.5, down: 4 });
+  });
+  await story("Messung abbrechen haelt den Rollladen an", async () => {
+    await touch.locator("#manage .item", { hasText: "Küche" }).click(); await touch.click("#dlg >> text=Zeiten messen"); await touch.click("#dlg >> text=Fahrt starten");
+    await until(async () => (await blind("Küche")).state === "opening", "faehrt"); await touch.click("#dlg >> text=Abbrechen");
+    await until(async () => (await blind("Küche")).state === "stopped", "haelt an", 3000); eq((await blind("Küche")).up, 4.5, "Zeit unveraendert");
+  });
+  await story("Shelly haelt waehrend der Messung selbst an: Nachfrage", async () => {
+    await touch.locator("#manage .item", { hasText: "Küche" }).click(); await touch.click("#dlg >> text=Zeiten messen"); await touch.click("#dlg >> text=Fahrt starten");
+    await touch.waitForTimeout(1500); await call("POST", `blinds/${(await blind("Küche")).id}/stop`); await touch.click("#dlg >> text=Nein, nochmal"); await touch.waitForSelector("#dlg >> text=Fahrt starten"); await touch.click("#dlg >> text=Abbrechen");
+  });
+  await story("Schalter-Shelly wird beim Anlegen von selbst umgestellt", async () => {
+    await call("POST", "setup/adopt", { ip: "127.0.8.6", name: "Terrasse", up: 4, down: 4 });
+    await until(async () => (await blind("Terrasse")).profile === "cover", "Rollladen-Modus");
+    for (const [ip, name] of [["127.0.8.4", "Bad"], ["127.0.8.5", "Büro"]]) await call("POST", "setup/adopt", { ip, name, up: 4, down: 4 });
+  });
+  await story("Neuer Shelly aus der Schachtel", async () => {
+    await nav(touch, "setup"); await touch.click("#do-add"); await touch.click("text=Neuer Shelly"); await touch.click("#dlg .primary"); await jobDone();
+    await touch.locator("#results >> text=Einrichten").first().click(); await touch.waitForSelector("#dlg >> text=Welches Fenster ist das?", { timeout: 45000 });
+    await touch.locator("#dlg input").fill("Dachboden"); await touch.click("#dlg >> text=Zeiten später"); await until(() => blind("Dachboden"), "Dachboden");
+    await call("PATCH", "blinds/" + (await blind("Dachboden")).id, { up: 4, down: 4 }); eq((await blind("Dachboden")).up, 4, "Fahrzeit");
+  });
+  await story("Alltag: ein Fenster hoch, Stopp, ganz zu", async () => {
+    await nav(touch, "home"); const c = touch.locator(".card").filter({ hasText: "Küche" });
+    await c.locator(".b-close").click(); await until(async () => (await blind("Küche")).pos === 0, "geschlossen");
+    await c.locator(".b-open").click(); await until(async () => (await blind("Küche")).state === "opening", "faehrt"); await touch.waitForTimeout(1500);
+    await c.locator(".b-stop").click(); const k = await until(async () => { const k = await blind("Küche"); return k.state === "stopped" && k; }, "gestoppt");
+    if (!(k.pos > 15 && k.pos < 75)) throw Error("Position nach Stopp " + k.pos);
+  });
+  await story("Fenster auf Position ziehen", async () => {
+    const box = await touch.locator(".card").filter({ hasText: "Küche" }).locator(".win").boundingBox();
+    await touch.mouse.move(box.x + 60, box.y + 10); await touch.mouse.down(); await touch.mouse.move(box.x + 60, box.y + box.height * .4, { steps: 6 }); await touch.mouse.up();
+    await touch.waitForTimeout(500); const k = await until(async () => { const k = await blind("Küche"); return k.state === "stopped" && k; }, "angekommen");
+    if (Math.abs(k.pos - 60) > 8) throw Error("Position " + k.pos + " statt 60");
+  });
+  await story("Alle runter, sofort Stopp: keiner startet nach", async () => {
+    await call("POST", "all/open"); await until(async () => (await state()).blinds.every(b => b.state === "stopped" || b.state === "open"), "alle offen", 30000);
+    await touch.click("[data-all=close]"); await touch.waitForTimeout(500); await touch.click("[data-all=stop]"); await touch.waitForTimeout(3000);
+    if ((await state()).blinds.some(b => b.state === "closing")) throw Error("faehrt nach Stopp weiter");
+  });
+  await story("Handy und Touchscreen zeigen dasselbe", async () => {
+    await nav(phone, "home"); await phone.locator(".card").filter({ hasText: "Bad" }).locator(".b-open").click();
+    await touch.locator(".card").filter({ hasText: "Bad" }).locator("text=/Fährt hoch|Offen/").waitFor();
+  });
+  await story("Zeitplan: 30 Min. nach Sonnenuntergang, Standort fehlt noch", async () => {
+    await nav(touch, "plans"); await touch.click("#plan-new"); await touch.click("#dlg .seg >> text=Untergang");
+    await touch.locator("#dlg .chips button", { hasText: "Graz" }).click();
+    await touch.waitForSelector("#dlg >> text=Neuer Zeitplan"); for (let i = 0; i < 6; i++) await touch.click("#dlg [aria-label='Später']");
+    await touch.locator("#dlg .chips button", { hasText: "Schließen" }).click(); await touch.locator("#dlg .primary").click();
+    const s = await until(async () => { const s = await state(); return s.schedules.length === 1 && s; }, "gespeichert");
+    eq([s.schedules[0].when, s.schedules[0].offset, s.schedules[0].pos, s.schedules[0].all, s.location.name], ["sunset", 30, 0, true, "Graz"], "Zeitplan");
+  });
+  await story("Zeitplan: nur ein Fenster, nur Wochenende, pausieren, loeschen", async () => {
+    await nav(phone, "plans"); await phone.click("#plan-new"); await phone.locator("#dlg .chips button", { hasText: "Küche" }).click();
+    for (const d of ["Mo", "Di", "Mi", "Do", "Fr"]) await phone.locator("#dlg .chips button", { hasText: new RegExp(`^${d}$`) }).click();
+    await phone.locator("#dlg .primary").click(); await until(async () => (await state()).schedules.length === 2, "zweiter Plan");
+    const p = (await state()).schedules.find(x => x.when === "time"); eq([p.days, p.all, p.blinds.length], [[5, 6], false, 1], "Auswahl");
+    const row = phone.locator(".plan").filter({ hasText: "Wochenende" }); await row.locator(".sw").click();
+    await until(async () => (await state()).schedules.some(x => !x.on), "pausiert"); await row.locator(".edit").click(); await phone.click("#dlg >> text=Löschen");
+    await until(async () => (await state()).schedules.length === 1, "geloescht");
+  });
+  await story("Zeitplan ohne Tage wird verstaendlich abgelehnt", async () => {
+    await phone.click("#plan-new"); for (const d of ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]) await phone.locator("#dlg .chips button", { hasText: new RegExp(`^${d}$`) }).click();
+    await phone.locator("#dlg .primary").click(); await phone.waitForSelector("#toast.show >> text=mindestens einen Tag"); await phone.click("#dlg >> text=Abbrechen"); eq((await state()).schedules.length, 1, "Anzahl");
+  });
+  await story("Fahrzeiten auf andere Fenster uebernehmen", async () => {
+    await nav(touch, "setup"); await touch.locator("#manage .item", { hasText: "Küche" }).click(); await touch.click("text=Zeiten übernehmen …");
+    await touch.locator("#dlg .chips button", { hasText: "Büro" }).click(); await touch.locator("#dlg .primary").click();
+    await until(async () => (await blind("Büro")).up === 4.5, "Zeit"); eq((await blind("Bad")).up, 4, "Bad unveraendert");
+  });
+  await story("Shelly faellt aus: Leiste, ausgegraut, uebrige gehen weiter", async () => {
+    await call("POST", "setup/adopt", { ip: "127.0.8.12", name: "Keller" });
+    await nav(touch, "home"); await touch.waitForSelector("#alarm:visible >> text=Keller"); await touch.click("#alarm-bar"); await touch.waitForSelector("#alarm-list >> text=Hat der Shelly Strom");
+    await touch.locator(".card.gone", { hasText: "Keller" }).waitFor(); await touch.click("#alarm-bar"); await touch.click("[data-all=open]"); await touch.waitForSelector("#toast.show >> text=Keller", { timeout: 15000 });
+    if (!["opening", "open", "stopped"].includes((await blind("Büro")).state)) throw Error("Büro faehrt nicht");
+    await call("DELETE", "blinds/" + (await blind("Keller")).id); await touch.waitForSelector("#alarm", { state: "hidden" });
+  });
+  await story("Sperrbildschirm: Tipp weckt nur auf", async () => {
+    await call("POST", "photos", { jpeg: JPG }); await until(async () => (await state()).photos.length === 1, "Foto");
+    await touch.waitForTimeout(400); await touch.evaluate(() => { touched = Date.now() - 6 * 60000; }); await touch.waitForSelector("#lock:visible");
+    let posts = 0; const count = r => { if (r.method() === "POST" && !r.url().endsWith("/repeater")) posts++; }; touch.on("request", count);
+    await touch.mouse.click(790, 64); await touch.waitForSelector("#lock", { state: "hidden" }); await touch.waitForTimeout(400); touch.off("request", count); eq(posts, 0, "Befehle beim Aufwecken");
+  });
+  await story("Internet: falsches, dann richtiges Passwort", async () => {
+    const go = async pw => { await nav(touch, "setup"); await touch.click("#do-net"); await touch.click("text=WLAN suchen"); await jobDone(); await touch.locator("#results .row", { hasText: "Zuhause" }).locator("button").click(); await touch.locator("#dlg input").fill(pw); await touch.locator("#dlg .primary").click(); await touch.waitForTimeout(300); await jobDone(); };
+    await go("falsch123"); await touch.waitForSelector("#job.err >> text=Stimmt das Passwort"); await go("richtig1"); await touch.waitForSelector("#net-text >> text=Verbunden mit Zuhause");
+  });
+  let zip;
+  await story("Backup am Handy speichern", async () => {
+    await nav(phone, "setup"); const [d] = await Promise.all([phone.waitForEvent("download"), phone.click("text=Backup speichern")]);
+    zip = path.join(os.tmpdir(), "bc-story-backup.zip"); await d.saveAs(zip); if (fs.statSync(zip).size < 500) throw Error("Backup zu klein");
+  });
+  await story("Missgeschick: alles geloescht, Backup holt es zurueck", async () => {
+    const before = await state(); for (const x of before.blinds) await call("DELETE", "blinds/" + x.id); await touch.evaluate(() => show("home")); await touch.waitForSelector("#empty:visible");
+    await phone.setInputFiles("#file", zip); await phone.click("#dlg >> text=Wiederherstellen >> nth=-1"); await until(async () => (await state()).blinds.length === before.blinds.length, "zurueck"); await jobDone();
+    const now = await state(), core = s => [s.blinds.map(x => [x.id, x.name, x.ip, x.up, x.down]), s.schedules, s.location, s.screen, s.photos]; eq(core(now), core(before), "Inhalt");
+    await touch.locator(".card", { hasText: "Küche" }).waitFor();
+  });
+  await story("Falsche Datei als Backup: klare Meldung, nichts geaendert", async () => {
+    const n = (await state()).blinds.length, f = path.join(os.tmpdir(), "bc-kaputt.zip"); fs.writeFileSync(f, "kein zip"); await phone.setInputFiles("#file", f);
+    await phone.click("#dlg >> text=Wiederherstellen >> nth=-1"); await phone.waitForSelector("#toast.show >> text=kein gültiges"); eq((await state()).blinds.length, n, "Anzahl");
+  });
+  await story("Hotspot-Passwort aendern", async () => {
+    await nav(touch, "setup"); await touch.click("#do-pass"); await touch.locator("#dlg input").fill("kurz"); await touch.locator("#dlg .primary").click(); await touch.waitForSelector("#toast.show");
+    await touch.locator("#dlg input").fill("sehr-geheim-1"); await touch.locator("#dlg .primary").click(); await touch.waitForTimeout(300); await jobDone(); await touch.waitForSelector("#job >> text=Passwort geändert");
+  });
+  await story("Doppeltippen und zwei Geraete gleichzeitig schaden nicht", async () => {
+    await nav(touch, "home"); await nav(phone, "home"); const c = touch.locator(".card", { hasText: "Bad" }), d = phone.locator(".card", { hasText: "Bad" });
+    await c.locator(".b-open").dblclick(); await Promise.all([c.locator(".b-close").click(), d.locator(".b-stop").click(), c.locator(".b-open").click()]); await call("POST", `blinds/${(await blind("Bad")).id}/stop`);
+    await until(async () => ["stopped", "open", "closed"].includes((await blind("Bad")).state), "Ruhe");
+  });
+  await story("Seiten passen auf alle Bildschirmgroessen", async () => {
+    for (const [w, h] of [[800, 480], [1024, 600], [1280, 800], [1920, 1080], [360, 640]]) { await phone.setViewportSize({ width: w, height: h });
+      for (const v of ["home", "plans", "setup"]) { await nav(phone, v); const o = await phone.evaluate(() => [document.documentElement.scrollWidth > innerWidth, page.scrollWidth > page.clientWidth]); eq(o, [false, false], `${w}x${h} ${v}`); } }
+  });
+  console.log(failed ? `${failed} FEHLGESCHLAGEN` : "alle bestanden"); await b.close(); process.exit(failed ? 1 : 0);
+})();

@@ -15,7 +15,7 @@ Ein USB-Stick genügt für beide Pis.
 
 1. `blindcontrol-installer.img.xz` mit dem [Raspberry Pi Imager](https://www.raspberrypi.com/software/) („Eigenes Image“) auf einen USB-Stick schreiben. **Der Inhalt des Sticks wird gelöscht.** Die Frage nach Anpassungen mit „Nein“ beantworten.
 2. Den Pi **ohne SD-Karte** vom Stick starten. Steckt eine alte Karte mit System, startet der Pi sonst von ihr.
-3. Wenn der Installer es verlangt, die SD-Karte einstecken, **Main Application** (Hotspot und Steuerung) oder **Repeater Application** (Touchscreen im anderen Stockwerk) wählen und bestätigen. **Die SD-Karte wird gelöscht.** Vorher sichert der Installer ein altes `Config.json` und vorhandene Einstellungen auf den Stick und übernimmt sie bei der Main Application.
+3. Wenn der Installer es verlangt, die SD-Karte einstecken, **Main Application** (Hotspot und Steuerung) oder **Repeater Application** (Touchscreen im anderen Stockwerk) wählen und bestätigen. **Die SD-Karte wird gelöscht.** Bei der Main Application fragt der Installer, womit sie starten soll: mit den **bisherigen Einstellungen** der Karte (werden vorher auf den Stick gesichert), mit einem **Backup vom Stick** (Datei `backup.zip` auf `BCSTICK`) oder **leer**.
 4. Stick abziehen. Der Pi startet von selbst neu, diesmal von der SD-Karte.
 5. Dasselbe am zweiten Pi.
 
@@ -31,21 +31,26 @@ Am Touchscreen oder im Browser unter `http://192.168.10.2` (oft auch `http://bli
 
 **Rollläden → Hinzufügen**
 
-- *Vom alten System übernehmen* prüft die IPs aus den alten Versionen (`config/altbestand.json`). Alte Geräte melden sich von selbst am Hotspot `ShellyAP` an, wenn ihr bisheriges Passwort eingestellt ist (siehe Sicherheit).
-- *Shelly ist schon im Netz* sucht alle verbundenen Geräte. Kurz fahren lassen, benennen, fertig.
-- *Neuer Shelly* richtet Geräte im Auslieferungszustand ein. Der Hotspot ist dabei kurz aus.
+- *Neuer Shelly* findet Geräte im Auslieferungszustand und bindet sie in den Hotspot ein. Der Hotspot ist dabei kurz aus.
+- *Shelly ist schon im Netz* sucht alle verbundenen Geräte.
+
+Danach geht es immer gleich weiter: **Kurz runter** tippen und schauen, welcher Rollladen sich bewegt, **Namen eingeben**, **Zeiten messen**. Beim Messen fährt der Rollladen einmal ganz hoch, runter und wieder hoch, und du tippst jeweils genau dann, wenn er am Anschlag steht.
 
 **Rollladen-Modus:** Sobald ein Shelly angelegt ist, und noch einmal vor jeder Bedienung, prüft BlindControl den Modus und stellt ihn bei Bedarf selbst um (der Shelly startet dabei neu). Erst in diesem Modus verriegelt das Gerät beide Richtungen und stoppt auch ohne Main-Pi. Geräte, die nur gefunden, aber nicht angelegt sind, bleiben unverändert. Ausnahme: „Kurz hoch“ und „Kurz runter“ stellen ebenfalls um.
 
 „Alle“ und Zeitpläne starten die Motoren im Abstand von 0,4 Sekunden, damit nicht alle Anlaufströme zusammenfallen. Stopp wirkt sofort auf alle.
 
-**Fahrzeiten:** Jeder Rollladen hat eigene Zeiten für hoch und runter. Daraus wird die Position berechnet, Sensoren sind nicht nötig. *Zeiten übernehmen* kopiert sie auf andere Fenster. Die Zeiten aus dem alten System (5 bis 12 Sekunden) bitte einmal nachstoppen.
+**Fahrzeiten:** Jeder Rollladen hat eigene Zeiten für hoch und runter. Daraus wird die Position berechnet, Sensoren sind nicht nötig. *Zeiten messen* stoppt sie mit, *Zeiten übernehmen* kopiert sie auf andere Fenster.
 
 **Zeitpläne** laufen nach Uhrzeit oder nach Sonnenauf- und -untergang, auf Wunsch versetzt („30 Min. nach Sonnenuntergang“) und begrenzt („nicht früher als 07:00“). Dafür einmal den **Standort** wählen, gerechnet wird ohne Internet. Ohne Internet muss die Uhr nach einem Stromausfall unter „Zeitpläne“ gestellt werden.
 
 **Störungen:** Ist ein Shelly, der Repeater oder das Internet-WLAN nicht erreichbar, erscheint oben eine rote Leiste. Antippen oder herunterziehen zeigt alle Einzelheiten, das betroffene Fenster ist ausgegraut. Unter *Einstellungen → Verbindungen* steht, wie viele Shellys verbunden sind und ob der Repeater da ist.
 
-**Sperrbildschirm:** Zeigt nach einigen Minuten abwechselnd ein eigenes Foto mit kleiner Uhr und eine große Uhr mit Wetter und nächster Fahrt. Ein Tipp weckt auf, ohne etwas zu bedienen. Nachts erscheint nur eine gedimmte Uhr. Fotos am Handy unter *Einstellungen → Sperrbildschirm* hinzufügen oder vor der Installation als JPEG (bis 3 MB) in den Ordner `fotos` auf dem Stick legen. Das Wetter kommt von [Open-Meteo](https://open-meteo.com) (CC BY 4.0); dafür wird der auf etwa 1 km gerundete Standort übertragen.
+**Sperrbildschirm:** Zeigt nach einigen Minuten abwechselnd ein eigenes Foto mit kleiner Uhr und eine große Uhr mit Wetter und nächster Fahrt. Ein Tipp weckt auf, ohne etwas zu bedienen. Nachts erscheint nur eine gedimmte Uhr. Fotos am Handy unter *Einstellungen → Sperrbildschirm* hinzufügen. Das Wetter kommt von [Open-Meteo](https://open-meteo.com) (CC BY 4.0); dafür wird der auf etwa 1 km gerundete Standort übertragen.
+
+## Backup
+
+*Einstellungen → Backup speichern* lädt eine ZIP-Datei mit Rollläden, Fahrzeiten, Zeitplänen, Standort, Fotos und dem Hotspot-Passwort herunter. **Privat aufbewahren und nicht in dieses Repo legen.** *Backup wiederherstellen* ersetzt damit alles. Das Hotspot-Passwort wird nur übernommen, wenn gerade keine Shellys verbunden sind, sonst verlören sie den Hotspot. Das Passwort des Internet-WLANs ist nicht enthalten.
 
 ## Internet und Updates
 
@@ -82,11 +87,12 @@ Das Hotspot-Passwort steht nicht in diesem Repo, sondern nur auf dem Main-Pi. Oh
 
 ```
 pip install aiohttp pytest pytest-asyncio
+tests/stories.sh            # User Stories im Browser (braucht Node und Playwright), nicht gleichzeitig mit pytest
 python -m pytest            # Port 80 auf 127.0.8.x wird gebraucht
-sudo image/build.sh         # baut den Installer nach out/
+sudo image/build.sh         # baut den Installer nach out/, mit BACKUP=/pfad/backup.zip nur fuer private Images
 image/paket.sh 2.0.99       # baut nur das Update-Paket
 ```
 
-`server/` Steuerung und Oberfläche, `image/` Images, `config/` alte Adressen. Die erste Version liegt in der Git-Historie (`df86626`).
+`server/` Steuerung und Oberfläche, `image/` Images. Die erste Version liegt in der Git-Historie (`df86626`).
 
 Home Assistant kann dieselben Shellys zusätzlich über seine eingebaute Shelly-Integration steuern.

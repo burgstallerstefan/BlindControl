@@ -123,9 +123,10 @@ async def test_onboard_new(world):
     j = await job(m, c, "setup/onboard", {"ssid": ssid, "name": "Küche", "up": 9, "down": 8})
     assert not j["error"], j
     b = m.store.blinds[0]
-    assert (b["name"], b["ip"], b["mac"]) == ("Küche", "127.0.8.7", "485519A19938")  # .2 bis .6 sind belegt
+    assert (b["name"], b["ip"], b["mac"]) == ("Küche", "127.0.8.21", "485519A19938")
     new = m.wifi.running[-1]
     assert new.profile == "cover" and new.sta["ssid"] == "ShellyAP"
+    assert m.job["blind"] == b["id"]
     j = await job(m, c, "setup/onboard", {"ssid": "ShellyWeg"})
     assert "nicht gefunden" in j["error"] and len(m.store.blinds) == 1
 
@@ -139,8 +140,7 @@ async def test_change_password(world, monkeypatch):
     assert m.wifi.password == "neuesPasswort1" == Store(m.store.path.rsplit("/", 1)[0]).load_hotspot()["passwort"]
     for d in dev.values():  # auch nicht angelegte Geraete, altes Passwort ist weg
         assert d.sta["pass"] == "neuesPasswort1" and not d.sta1["enable"] and d.sta["ip"] == d.ip
-    for path in ("state", "export"):
-        assert "neuesPasswort1" not in await (await c.get("/api/" + path)).text()
+    assert "neuesPasswort1" not in await (await c.get("/api/state")).text()
 
     # Ein Geraet uebernimmt das neue Passwort nicht: alles zurueck
     d3 = dev["127.0.8.3"]
@@ -169,7 +169,7 @@ async def short_wait(self, seconds=0, profile=None):
 def test_no_password_in_repo():
     import subprocess
     old = "shelly" + "pass"
-    assert subprocess.run(["grep", "-rqI", old, "server", "config", "image", "tests", "README.md"]).returncode == 1
+    assert subprocess.run(["grep", "-rqI", old, "server", "image", "tests", "README.md"]).returncode == 1
 
 
 def test_setup_password_rules(tmp_path):
@@ -202,7 +202,7 @@ async def test_new_shelly_never_gets_old_address(tmp_path):
         async def info(self, timeout):
             raise ShellyError("aus")
     m.shelly = lambda ip: Silent()
-    assert await m._free_ip() == "192.168.8.7"  # .2 bis .6 gehoeren zum Altbestand
+    assert await m._free_ip() == "192.168.8.21"  # darunter koennen alte Shellys liegen
 
 
 async def test_all_offline_device_does_not_block(world):
@@ -268,9 +268,9 @@ async def test_foreign_mac(world):
 
 
 def test_import_formats(tmp_path):
-    old = json.load(open("config/alt-Config-2023-04-07.json"))
+    old = {"User": {}, "Blinds": [{"network": {"ssid": "ShellyPlus2PM-X"}, "ip": "192.168.8.2", "name": "",
+                                   "uptime": 7, "downtime": 5, "timer": None, "isStopped": True}]}
     assert parse_import(old) == [{"name": "Rollladen 2", "ip": "192.168.8.2", "mac": "", "up": 7, "down": 5}]
-    assert len(parse_import(json.load(open("config/altbestand.json")))) == 12
     assert parse_import(["192.168.8.9"])[0]["name"] == "Rollladen 9"
     with pytest.raises(ValueError):
         parse_import({"x": 1})
@@ -318,6 +318,21 @@ def test_installer_role_file():
 
 
 VIENNA = {"name": "Wien"}
+
+
+async def test_internet_detection():
+    """Ausgabeformat des echten nmcli; der Hotspot selbst ist kein Weg ins Internet."""
+    from blindcontrol.wifi import Wifi, default_route_devices
+    head = "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\n"
+    table = head + "eth0\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000\t0\neth0\t000AA8C0\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\n"
+    assert default_route_devices(table) == {"eth0"} and default_route_devices(head) == set()
+    w = Wifi(Settings({}))
+
+    async def nmcli(*args, **kw):
+        assert args[2] == "DEVICE,TYPE,STATE,CONNECTION"
+        return "shelly0:wifi:connected:blindcontrol-hotspot\ninternet0:wifi:connected:blindcontrol-internet\neth0:ethernet:connected:x\n"
+    w.nmcli = nmcli
+    assert (await w.internet())["stick"] and (await w.internet())["wlan"]
 
 
 def test_sun_times(monkeypatch):
@@ -415,6 +430,128 @@ async def test_screen_photos_weather(world):
     assert m.photos.names() == [] and (await c.get("/api/photos/" + name)).status == 404
 
 
+async def test_measure_times(world):
+    m, c, dev = world
+    d = dev["127.0.8.2"]
+    b = m.add("A", d.ip, 2, 2)  # viel zu kurze Zeiten duerfen die Messung nicht abschneiden
+    await until(lambda: m.rt[b["id"]].online and not b.get("sync"))
+    url = f"/api/blinds/{b['id']}/"
+    assert (await c.post(url + "measured", json={})).status == 400
+    assert (await c.post(url + "measure", json={"dir": "?"})).status == 400
+    assert (await c.post(url + "measure", json={"dir": "close"})).status == 200
+    assert d.cfg["maxtime_close"] > 100 and Store(m.store.path.rsplit("/", 1)[0]).blinds[0]["sync"]
+    await asyncio.sleep(3)
+    assert d.state == "closing" and d.cfg["maxtime_close"] > 100
+    r = await (await c.post(url + "measured", json={})).json()
+    assert 2.8 <= r["seconds"] <= 3.4 and d.state == "stopped" and m.rt[b["id"]].pos == 0
+    assert (await c.put("/api/times", json={"blinds": [b["id"]], "up": 4, "down": r["seconds"]})).status == 200
+    await until(lambda: d.cfg["maxtime_open"] == 4.4)
+    # Abbruch durch einen anderen Befehl: alte Zeiten kommen zurueck, keine falsche Messung
+    await c.post(url + "measure", json={"dir": "open"})
+    await c.post(url + "stop", json={})
+    assert (await c.post(url + "measured", json={})).status == 400
+    await until(lambda: d.cfg["maxtime_open"] == 4.4)
+
+
+def make_zip(path, settings, files=()):
+    import zipfile
+    with zipfile.ZipFile(path, "w") as z:
+        if settings is not None:
+            z.writestr("einstellungen.json", json.dumps(settings))
+        for name, data in files:
+            z.writestr(name, data)
+    return open(path, "rb").read()
+
+
+async def upload(m, c, data):
+    r = await c.post("/api/restore", data=data, headers={"Content-Type": "application/zip"})
+    if r.status == 200:
+        await until(lambda: not m.job["running"], 40)
+    return r.status
+
+
+async def test_backup_and_restore(world, tmp_path):
+    import base64
+    import io
+    import zipfile
+    m, c, dev = world
+    a, b = m.add("Küche", "127.0.8.2", 21, 19), m.add("Bad", "127.0.8.4", 11, 9)
+    await c.put("/api/location", json=VIENNA)
+    await c.put("/api/screen", json={"mode": "photos", "after": 10})
+    plan = {"when": "sunset", "offset": 30, "days": [0], "all": False, "blinds": [b["id"]], "pos": 0}
+    assert (await c.put("/api/schedules", json={"schedules": [plan]})).status == 200
+    pic = b"\xff\xd8\xff" + b"p" * 5000
+    await c.post("/api/photos", json={"jpeg": base64.b64encode(pic).decode()})
+    m.store.save_hotspot("simulation")
+    before = json.loads(json.dumps(m.store.dump())) | {"photos": m.photos.names()}
+    r = await c.get("/api/backup")
+    assert "blindcontrol-backup-" in r.headers["Content-Disposition"]
+    data = await r.read()
+    assert json.loads(zipfile.ZipFile(io.BytesIO(data)).read("einstellungen.json"))["hotspot"]["passwort"] == "simulation"
+
+    # alles veraendern, dann zurueck
+    await c.delete("/api/blinds/" + b["id"], json={})
+    m.add("Neu", "127.0.8.5")
+    await c.delete("/api/photos/" + before["photos"][0], json={})
+    assert await upload(m, c, data) == 200
+    assert not m.job["error"], m.job
+    now = m.store.dump()
+    assert [(x["id"], x["name"], x["ip"], x["up"], x["down"]) for x in now["blinds"]] == \
+           [(x["id"], x["name"], x["ip"], x["up"], x["down"]) for x in before["blinds"]]
+    assert now["schedules"] == before["schedules"] and now["settings"] == before["settings"]
+    assert m.photos.names() == before["photos"] and open(m.photos.path(before["photos"][0]), "rb").read() == pic
+    await until(lambda: m.rt[b["id"]].online)
+    assert (await c.post(f"/api/blinds/{b['id']}/open", json={})).status == 200
+    assert [f for f in __import__("os").listdir(str(tmp_path)) if f.endswith(".zip")] == []
+
+
+async def test_bad_backups_change_nothing(world, tmp_path):
+    m, c, dev = world
+    b = m.add("A", "127.0.8.2")
+    before = json.dumps(m.store.dump()["blinds"][0]["name"])
+    good = {"format": "blindcontrol-backup", "blinds": [{"id": "x", "name": "B", "ip": "127.0.8.4"}]}
+    zp = str(tmp_path / "t.zip")
+    for bad in (b"kein zip", make_zip(zp, None), make_zip(zp, {"blinds": []}), make_zip(zp, good | {"blinds": 5}),
+                make_zip(zp, good | {"blinds": good["blinds"] + [{"id": "x", "ip": "127.0.8.5"}]})):
+        assert await upload(m, c, bad) == 400
+    for bad in (good | {"schedules": [{"when": "nie"}]}, good | {"blinds": [{"id": "x", "ip": "8.8.8.8"}]}):
+        assert await upload(m, c, make_zip(zp, bad)) == 200
+        assert m.job["error"]
+    assert json.dumps(m.store.dump()["blinds"][0]["name"]) == before and b["id"] in m.rt
+    # fremde Pfade im ZIP landen nirgends, kaputte Einstellungen fallen auf die Vorgabe zurueck
+    evil = good | {"settings": {"location": {"lat": "x"}, "screen": {"mode": "?"}}}
+    assert await upload(m, c, make_zip(zp, evil, [("../boese.jpg", b"\xff\xd8\xff"), ("fotos/../../x.jpg", b"\xff\xd8\xff")])) == 200
+    assert not m.job["error"] and m.photos.names() == [] and m.store.settings["screen"]["mode"] == "both"
+    assert (await c.post("/api/restore", data=b"x", headers={"Content-Type": "text/plain"})).status == 415
+
+
+async def test_restore_password_only_without_shellys(world, tmp_path):
+    m, c, dev = world
+    zp = str(tmp_path / "t.zip")
+    data = make_zip(zp, {"format": "blindcontrol-backup", "blinds": [{"id": "x", "name": "B", "ip": "127.0.8.4"}],
+                         "hotspot": {"passwort": "ausdembackup1", "quelle": "app"}})
+    b = m.add("A", "127.0.8.2")
+    await until(lambda: m.rt[b["id"]].online)
+    await upload(m, c, data)
+    assert m.wifi.password == "simulation" and "bleibt" in m.job["text"]
+    await c.delete("/api/blinds/x", json={})
+    await upload(m, c, data)
+    assert m.wifi.password == "ausdembackup1" == m.store.load_hotspot()["passwort"]
+
+
+async def test_restore_from_installer(tmp_path):
+    wifi = await start_world()
+    try:
+        make_zip(tmp_path / "restore.zip", {"format": "blindcontrol-backup", "blinds": [{"name": "Alt", "ip": "127.0.8.2", "uptime": 7}]})
+        m = Manager(Settings({"BC_SIM": "1"}), Store(str(tmp_path)), wifi)
+        await m.start()
+        assert [(b["name"], b["up"]) for b in m.store.blinds] == [("Alt", 7)] and not (tmp_path / "restore.zip").exists()
+        await m.stop()
+    finally:
+        for d in wifi.running:
+            await d.stop()
+
+
 async def test_repeater_status(world):
     m, c, dev = world
     state = lambda: m.snapshot()["repeater"]
@@ -441,7 +578,8 @@ async def test_internet(world):
     assert "Passwort" in j["error"] and not m.net["ssid"]
     j = await job(m, c, "internet/connect", {"ssid": "Zuhause", "password": "richtig1"})
     assert not j["error"] and m.net["wlan"] and m.net["ssid"] == "Zuhause"
-    assert "richtig1" not in await (await c.get("/api/state")).text() + await (await c.get("/api/export")).text()
+    assert "richtig1" not in await (await c.get("/api/state")).text()
+    assert b"richtig1" not in await (await c.get("/api/backup")).read()
     await c.post("/api/internet/forget", json={})
     assert not m.net["wlan"] and not m.net["ssid"]
 
@@ -461,7 +599,6 @@ def updater(tmp_path):
     app, www = tmp_path / "opt/blindcontrol", tmp_path / "www"
     www.mkdir()
     shutil.copytree("server", app / "a/server", ignore=shutil.ignore_patterns("__pycache__"))
-    shutil.copytree("config", app / "a/config")
     os.symlink("a", app / "aktuell")
     web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(
         http.server.SimpleHTTPRequestHandler, directory=str(www)))
@@ -488,13 +625,12 @@ echo $! > {tmp_path}/pid
             src = tmp_path / "src"
             shutil.rmtree(src, ignore_errors=True)
             shutil.copytree(app / "a/server", src / "server", ignore=shutil.ignore_patterns("__pycache__"))
-            shutil.copytree("config", src / "config")
             init = src / "server/blindcontrol/__init__.py"
             init.write_text(f'__version__ = "{version}"\n')
             if breakage:
                 with open(src / "server/blindcontrol" / breakage[0], "a") as f:
                     f.write(breakage[1])
-            subprocess.run(["tar", "-czf", www / "blindcontrol-app.tar.gz", "-C", src, "server", "config"], check=True)
+            subprocess.run(["tar", "-czf", www / "blindcontrol-app.tar.gz", "-C", src, "server"], check=True)
             real = hashlib.sha256((www / "blindcontrol-app.tar.gz").read_bytes()).hexdigest()
             (www / "version.json").write_text(json.dumps({"version": version, "sha256": digest or real}))
 

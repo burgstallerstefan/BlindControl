@@ -2,11 +2,11 @@
 """Installiert das laufende System vom USB-Stick auf die SD-Karte."""
 import ctypes
 import glob
-import hashlib
 import json
 import os
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -66,6 +66,9 @@ def rescue(dev):
             continue
         try:
             new = mnt + "/var/lib/blindcontrol"
+            if os.path.exists(new + "/blindcontrol.json"):  # ersetzt eine aeltere Sicherung vollstaendig
+                shutil.rmtree(SAVE)
+                os.makedirs(SAVE)
             for name in ("blindcontrol.json", "hotspot.json", "internet.json"):
                 if os.path.exists(f"{new}/{name}"):
                     shutil.copyfile(f"{new}/{name}", f"{SAVE}/{name}")
@@ -79,6 +82,8 @@ def rescue(dev):
             for p in old:
                 try:
                     if json.load(open(p, encoding="utf-8-sig")).get("Blinds"):
+                        shutil.rmtree(SAVE)
+                        os.makedirs(SAVE)
                         shutil.copyfile(p, f"{SAVE}/Config.json")
                         break
                 except (ValueError, AttributeError, OSError):
@@ -123,7 +128,7 @@ def copy_root(dst):
         run("umount", src)
 
 
-def install(role):
+def install(role, source):
     c = card()
     if not c or not c["ok"]:
         raise RuntimeError("Keine passende SD-Karte gefunden")
@@ -149,7 +154,7 @@ def install(role):
         os.makedirs(dst + BOOT, exist_ok=True)
         run("mount", disk + "p1", dst + BOOT)
         for name in os.listdir(BOOT):
-            if name in ("sicherung", "fotos", "import.json", "blindcontrol.txt", "System Volume Information"):
+            if name in ("sicherung", "backup.zip", "import.json", "blindcontrol.txt", "System Volume Information"):
                 continue
             s, d = f"{BOOT}/{name}", f"{dst}{BOOT}/{name}"
             shutil.copytree(s, d) if os.path.isdir(s) else shutil.copyfile(s, d)
@@ -167,7 +172,7 @@ def install(role):
         open(dst + "/var/lib/blindcontrol-grown", "w").close()
         kept = []
         if role == "server":
-            kept = take_over(dst)
+            kept = take_over(dst, source)
         say("Schreibe zu Ende …", 92)
         os.sync()
         for name in ("vmlinuz", "initrd.img", "bootcode.bin", "start.elf"):
@@ -181,54 +186,93 @@ def install(role):
     say("Fertig", 100)
 
 
-def take_over(dst):
+def sources():
+    """Was sich uebernehmen laesst: Einstellungen der Karte und das Backup auf dem Stick."""
+    out = []
+    if any(os.path.exists(f"{SAVE}/{n}") for n in ("blindcontrol.json", "Config.json")):
+        out.append("card")
+    if backup_content():
+        out.append("backup")
+    return out
+
+
+def backup_content():
+    path = BOOT + "/backup.zip"
+    if not os.path.exists(path):
+        return None
+    sys.path.insert(0, "/opt/blindcontrol/aktuell/server")
+    try:
+        from blindcontrol.backup import read_backup
+        return read_backup(path)
+    except (ImportError, ValueError) as e:
+        print(f"Backup auf dem Stick: {e!r}", flush=True)
+        return None
+
+
+def write_hotspot(dst, d):
+    # Die Vorgabe auf dem Stick darf das zuletzt gueltige Passwort nicht verdraengen
+    for line in open(f"{dst}{BOOT}/blindcontrol.txt", encoding="utf-8"):
+        if line.startswith("hotspot_passwort="):
+            d["txt"] = line.partition("=")[2].strip()
+    with open(os.open(dst + "/var/lib/blindcontrol/hotspot.json", os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
+        json.dump(d, f)
+
+
+def take_over(dst, source):
     kept, data = [], dst + "/var/lib/blindcontrol"
     os.makedirs(data, exist_ok=True)
+    if source == "backup":
+        content = backup_content()
+        if not content:
+            raise RuntimeError("Das Backup auf dem Stick ist nicht lesbar")
+        shutil.copyfile(BOOT + "/backup.zip", data + "/restore.zip")  # der Server uebernimmt es beim ersten Start
+        os.chmod(data + "/restore.zip", 0o600)
+        if content["hotspot"].get("passwort"):
+            write_hotspot(dst, {"quelle": "txt"} | content["hotspot"])
+        return ["Backup"]
+    if source != "card":
+        return []
     if os.path.exists(SAVE + "/hotspot.json"):
-        d = json.load(open(SAVE + "/hotspot.json"))
-        # Die Vorgabe auf dem Stick darf das zuletzt gueltige Passwort nicht verdraengen
-        for line in open(f"{dst}{BOOT}/blindcontrol.txt", encoding="utf-8"):
-            if line.startswith("hotspot_passwort="):
-                d["txt"] = line.partition("=")[2].strip()
-        with open(os.open(data + "/hotspot.json", os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
-            json.dump(d, f)
+        write_hotspot(dst, json.load(open(SAVE + "/hotspot.json")))
         kept.append("Hotspot-Passwort")
-    if not os.path.exists(SAVE + "/blindcontrol.json"):  # Startfotos vom Stick nur bei Neueinrichtung
-        for p in sorted(glob.glob(BOOT + "/fotos/*")):
-            raw = open(p, "rb").read(3 * 2**20 + 1) if os.path.isfile(p) else b""
-            if raw.startswith(b"\xff\xd8\xff") and len(raw) <= 3 * 2**20:
-                os.makedirs(data + "/fotos", exist_ok=True)
-                with open(f"{data}/fotos/{hashlib.sha256(raw).hexdigest()[:16]}.jpg", "wb") as f:
-                    f.write(raw)
     if os.path.exists(SAVE + "/internet.json"):
         shutil.copyfile(SAVE + "/internet.json", data + "/internet.json")
         os.chmod(data + "/internet.json", 0o600)
         kept.append("Internet-WLAN")
     if os.path.isdir(SAVE + "/fotos"):
         shutil.copytree(SAVE + "/fotos", data + "/fotos", dirs_exist_ok=True)
+        kept.append("Fotos")
     if os.path.exists(SAVE + "/blindcontrol.json"):
         shutil.copyfile(SAVE + "/blindcontrol.json", data + "/blindcontrol.json")
         kept.append("Rollläden und Zeitpläne")
-    else:
-        for p in (BOOT + "/import.json", SAVE + "/Config.json"):
-            if os.path.exists(p):
-                shutil.copyfile(p, f"{dst}{BOOT}/import.json")
-                kept.append("Rollladen-Liste")
-                break
-    if glob.glob(data + "/fotos/*.jpg"):
-        kept.append("Fotos")
+    elif os.path.exists(SAVE + "/Config.json"):
+        shutil.copyfile(SAVE + "/Config.json", f"{dst}{BOOT}/import.json")
+        kept.append("Rollladen-Liste")
     return kept
 
 
-def start(role):
+def check():
+    """Vor der Rueckfrage: Karte nur lesen, Einstellungen auf den Stick sichern."""
     with lock:
-        if state["step"] == "laeuft" or role not in ("server", "anzeige"):
+        c = card()
+        if state["step"] != "laeuft" and c:
+            rescue(c["dev"])
+        return sources()
+
+
+def start(role, source=None):
+    if role not in ("server", "anzeige") or source not in (None, "card", "backup", "empty"):
+        return False
+    if source is None:  # ohne Bildschirm: das Naheliegendste
+        source = (check() + ["empty"])[0]
+    with lock:
+        if state["step"] == "laeuft":
             return False
         state.update(step="laeuft", role=role, error="", percent=0, text="", kept=[])
 
     def work():
         try:
-            install(role)
+            install(role, source)
             state["step"] = "fertig"
             threading.Thread(target=reboot_when_removed, daemon=True).start()
         except Exception as e:
@@ -283,7 +327,9 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self.reply(400, {})
         if self.path == "/api/install":
-            return self.reply(200, {"ok": start(data.get("role"))})
+            return self.reply(200, {"ok": start(data.get("role"), data.get("source", "empty"))})
+        if self.path == "/api/check":
+            return self.reply(200, {"sources": check()})
         if self.path == "/api/reboot" and state["step"] == "fertig":
             self.reply(200, {"ok": True})
             return subprocess.run(["systemctl", "reboot"])

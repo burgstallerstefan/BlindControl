@@ -14,9 +14,23 @@ jobs:
       - run: pip install aiohttp pytest pytest-asyncio
       - run: sudo sysctl -w net.ipv4.ip_unprivileged_port_start=80
       - run: python -m pytest -q
+  # User Stories im echten Browser gegen simulierte Shellys
+  stories:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install aiohttp
+      - run: sudo sysctl -w net.ipv4.ip_unprivileged_port_start=80
+      - run: npm install --no-save --prefix /tmp/pw playwright@1.63.0 && npx --prefix /tmp/pw playwright install --with-deps chromium
+      - run: mkdir -p /tmp/bilder && NODE_PATH=/tmp/pw/node_modules tests/stories.sh /tmp/bilder
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stories
+          path: /tmp/bilder
   # Jeder gepruefte Stand auf main wird eine Version. Die Pis holen sie innerhalb weniger Minuten selbst.
   release:
-    needs: test
+    needs: [test, stories]
     concurrency: release   # Versionen nacheinander veroeffentlichen
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
@@ -25,14 +39,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: v
-        run: echo "version=2.0.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
-      - run: image/paket.sh "${{ steps.v.outputs.version }}"
-      - env:
+        # Verspaetete Laeufe aelterer Staende veroeffentlichen nichts mehr
+        run: |
+          if [ "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA" ]; then
+            echo "version=2.0.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.v.outputs.version
+        run: image/paket.sh "${{ steps.v.outputs.version }}"
+      - if: steps.v.outputs.version
+        env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "v${{ steps.v.outputs.version }}" out/version.json out/blindcontrol-app.tar.gz --target "$GITHUB_SHA" --generate-notes
   # Dauert lange und haelt Updates nicht auf; ein neuerer Stand bricht den Bau ab
   image:
     needs: release
+    if: needs.release.outputs.version
     concurrency:
       group: image
       cancel-in-progress: true

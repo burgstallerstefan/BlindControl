@@ -4,6 +4,8 @@ import os
 import base64
 import json
 import re
+import tempfile
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -11,6 +13,7 @@ from aiohttp import web
 
 from . import __version__
 from .manager import ACTIONS, Manager
+from .backup import MAX_UPLOAD, read_backup
 from .shelly import ShellyError
 from .sun import PLACES
 from .wifi import WifiError
@@ -28,7 +31,7 @@ async def guard(request, handler):
         origin = request.headers.get("Origin")
         if origin and urlsplit(origin).netloc != request.host:
             return web.json_response({"error": "Fremde Herkunft"}, status=403)
-        if request.content_type != "application/json":
+        if request.content_type != ("application/zip" if request.path == "/api/restore" else "application/json"):
             return web.json_response({"error": "JSON erwartet"}, status=415)
     try:
         resp = await handler(request)
@@ -128,6 +131,17 @@ async def calibrate(request):
     return ok()
 
 
+@routes.post("/api/blinds/{id}/measure")
+async def measure(request):
+    await request.app[MGR].measure(request.match_info["id"], (await body(request)).get("dir"))
+    return ok()
+
+
+@routes.post("/api/blinds/{id}/measured")
+async def measured(request):
+    return ok(seconds=await request.app[MGR].measured(request.match_info["id"]))
+
+
 @routes.post("/api/blinds/{id}/{action}")
 async def move(request):
     await request.app[MGR].move(request.match_info["id"], request.match_info["action"])
@@ -160,13 +174,6 @@ async def scan(request):
     return ok()
 
 
-@routes.post("/api/setup/legacy")
-async def legacy(request):
-    m = request.app[MGR]
-    m.start_job("legacy", m.job_legacy)
-    return ok()
-
-
 @routes.post("/api/setup/wifi-scan")
 async def wifi_scan(request):
     m = request.app[MGR]
@@ -180,8 +187,10 @@ async def onboard(request):
     ssid = str(d.get("ssid", ""))
     if not ssid.lower().startswith("shelly") or len(ssid) > 32:
         raise ValueError("Das ist kein Shelly-WLAN")
+    # Die uebrigen gefundenen Geraete bleiben in der Liste
+    others = m.job["results"] if m.job["kind"] in ("wifi", "onboard") else ()
     m.start_job("onboard", m.job_onboard, ssid, str(d.get("password") or ""),
-                str(d.get("name") or ""), d.get("up"), d.get("down"))
+                str(d.get("name") or ""), d.get("up"), d.get("down"), others)
     return ok()
 
 
@@ -215,11 +224,42 @@ async def do_import(request):
     return ok(**request.app[MGR].import_list(await request.json()))
 
 
-@routes.get("/api/export")
-async def export(request):
-    text = json.dumps(request.app[MGR].store.dump(), ensure_ascii=False, indent=2)
-    return web.Response(text=text, content_type="application/json", headers={
-        "Content-Disposition": 'attachment; filename="blindcontrol.json"'})
+@routes.get("/api/backup")
+async def backup(request):
+    m = request.app[MGR]
+    with tempfile.TemporaryFile(dir=os.path.dirname(m.store.path)) as f:
+        await asyncio.to_thread(m.backup, f)
+        size = f.tell()
+        f.seek(0)
+        name = f"blindcontrol-backup-{time.strftime('%Y-%m-%d')}.zip"
+        resp = web.StreamResponse(headers={"Content-Type": "application/zip", "Content-Length": str(size),
+                                           "Cache-Control": "no-store", "X-Frame-Options": "DENY",
+                                           "Content-Disposition": f'attachment; filename="{name}"'})
+        await resp.prepare(request)
+        while chunk := f.read(2**18):
+            await resp.write(chunk)
+        await resp.write_eof()
+        return resp
+
+
+@routes.post("/api/restore")
+async def restore(request):
+    m = request.app[MGR]
+    fd, path = tempfile.mkstemp(dir=os.path.dirname(m.store.path), suffix=".zip")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            size = 0
+            async for chunk in request.content.iter_chunked(2**18):
+                size += len(chunk)
+                if size > MAX_UPLOAD:
+                    raise ValueError("Die Datei ist zu groß")
+                f.write(chunk)
+        read_backup(path)
+        m.start_job("restore", m.job_restore, path)
+    except BaseException:
+        os.remove(path)
+        raise
+    return ok()
 
 
 @routes.put("/api/schedules")

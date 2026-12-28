@@ -15,6 +15,12 @@ def split_terse(line):
     return [re.sub(r"\\(.)", r"\1", p) for p in re.split(r"(?<!\\):", line)]
 
 
+def default_route_devices(table):
+    """Geraete mit Standardroute, also moeglichem Weg ins Internet."""
+    rows = [line.split() for line in table.splitlines()[1:]]
+    return {r[0] for r in rows if len(r) > 7 and r[1] == r[7] == "00000000"}
+
+
 class Wifi:
     def __init__(self, settings):
         self.s = settings
@@ -56,8 +62,8 @@ class Wifi:
         """Verbindungen, die ins Internet fuehren koennen."""
         out = await self.nmcli("-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", timeout=15)
         rows = [(split_terse(line) + [""] * 4)[:4] for line in out.splitlines()]
-        routes = await self.nmcli("-t", "-f", "DEVICE,DEFAULT", "connection", "show", "--active", timeout=15)
-        default = {split_terse(line)[0] for line in routes.splitlines() if line.endswith(":yes")}
+        with open("/proc/net/route", encoding="ascii") as f:
+            default = default_route_devices(f.read())
         stick = next((r for r in rows if r[0] == self.s.internet_iface), None)
         return {"lan": any(r[1] == "ethernet" and r[0] in default for r in rows),
                 "stick": stick is not None,

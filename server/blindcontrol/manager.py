@@ -10,6 +10,7 @@ from pathlib import Path
 import aiohttp
 
 from .shelly import Shelly, ShellyError
+from .backup import read_backup, restore_photos, write_backup
 from .screen import DELAYS, MODES, Photos, load_weather
 from .sun import PLACES, sun_times
 from .store import clean_time, new_blind, parse_import
@@ -18,8 +19,28 @@ from .wifi import WifiError
 START_GAP = 0.4  # Sekunden zwischen zwei Motorstarts
 CLOCK = r"([01]\d|2[0-3]):[0-5]\d"
 ACTIONS = {"open", "close", "stop"}
-LEGACY = Path(__file__).resolve().parents[2] / "config" / "altbestand.json"
 SYNC_FLAG = "/run/systemd/timesync/synchronized"
+
+
+def clean_settings(d):
+    """Einstellungen aus einem Backup; Unbekanntes und Ungueltiges faellt auf die Vorgabe zurueck."""
+    out = {"location": None, "auto_update": d.get("auto_update") is not False, "repeater": False,
+           "screen": {"mode": "both", "after": 5}}
+    try:
+        loc = d["location"]
+        lat, lon = float(loc["lat"]), float(loc["lon"])
+        if -66 <= lat <= 66 and -180 <= lon <= 180:
+            out["location"] = {"name": str(loc["name"])[:60], "lat": lat, "lon": lon}
+    except (KeyError, TypeError, ValueError):
+        pass
+    screen = d.get("screen")
+    if isinstance(screen, dict) and screen.get("mode") in MODES and screen.get("after") in DELAYS:
+        out["screen"] = {"mode": screen["mode"], "after": screen["after"]}
+    return out
+
+
+MOVING = ("opening", "closing")
+MEASURE_MAX = 120  # Sekunden
 
 
 class Runtime:
@@ -36,6 +57,7 @@ class Runtime:
         self.stop_at = None     # vorgegebenes Fahrtende, wenn wir eine Dauer mitgegeben haben
         self.travel = 0         # gefahrener Weg in %, solange die Position unbekannt ist
         self.error = ""
+        self.measure = None     # laufende Zeitmessung: (Richtung, Start, Ende oder None)
         self.lock = asyncio.Lock()
 
 
@@ -66,6 +88,7 @@ class Manager:
         self.session = aiohttp.ClientSession(connector=aiohttp.TCPConnector(limit=100, force_close=True))
         for b in self.store.blinds:
             self._watch(b)
+        await self._restore_file()
         self._import_file()
         self.sched_task = asyncio.create_task(self._schedule_loop())
         self.net_task = asyncio.create_task(self._net_loop())
@@ -163,7 +186,9 @@ class Manager:
             raise
         r.online, r.error = True, ""
         self._apply(b, r, st)
-        if b.get("sync"):  # Fahrzeiten noch nicht ans Geraet uebertragen
+        if r.measure and r.state not in MOVING and not r.measure[2]:
+            r.measure = (*r.measure[:2], time.monotonic())
+        if b.get("sync") and r.state not in MOVING:  # Fahrzeiten noch nicht ans Geraet uebertragen
             if not r.calibrated:
                 await sh.set_times(b["up"], b["down"])
             b["sync"] = False
@@ -222,6 +247,7 @@ class Manager:
         r = self.rt[b["id"]]
         r.seq += 1
         async with r.lock:
+            r.measure = None
             await self._ensure_cover(b, r)
             sh = self.shelly(b["ip"])
             await sh.rpc(method, {"id": 0} | (params or {}))
@@ -238,6 +264,41 @@ class Manager:
         if action not in ACTIONS:
             raise ValueError("Unbekannter Befehl")
         await self._command(self.get(bid), f"Cover.{action.capitalize()}")
+
+    async def measure(self, bid, direction):
+        """Faehrt fuer die Zeitmessung bis zum Anschlag, unabhaengig von der bisherigen Fahrzeit."""
+        if direction not in ("open", "close"):
+            raise ValueError("Unbekannte Richtung")
+        b = self.get(bid)
+        r = self.rt[bid]
+        r.seq += 1
+        async with r.lock:
+            await self._ensure_cover(b, r)
+            if r.calibrated:
+                raise ValueError("Dieser Rollladen ist bereits eingemessen")
+            sh = self.shelly(b["ip"])
+            b["sync"] = True  # die echten Zeiten kommen danach wieder ins Geraet, auch nach einem Stromausfall
+            self.store.save()
+            await sh.rpc("Cover.Stop", {"id": 0})
+            await sh.set_times(MEASURE_MAX / 1.1, MEASURE_MAX / 1.1)
+            await sh.rpc(f"Cover.{direction.capitalize()}", {"id": 0})
+            r.measure = (direction, time.monotonic(), None)
+            self._apply(b, r, await sh.rpc("Cover.GetStatus", {"id": 0}))
+        self.notify()
+
+    async def measured(self, bid):
+        """Rollladen ist am Anschlag: anhalten und Sekunden zurueckgeben."""
+        r = self.rt[self.get(bid)["id"]]
+        now, m = time.monotonic(), r.measure
+        if not m or (m[2] or now) - m[1] > MEASURE_MAX - 5:
+            r.measure = None
+            raise ValueError("Die Fahrt wurde vorzeitig beendet. Bitte noch einmal messen")
+        await self._command(self.get(bid), "Cover.Stop")
+        r.pos = 100.0 if m[0] == "open" else 0.0
+        self.get(bid)["pos"] = round(r.pos)
+        self.store.save()
+        self.notify()
+        return round((m[2] or now) - m[1], 1)
 
     async def move_to(self, bid, pos):
         pos = int(pos)
@@ -363,6 +424,71 @@ class Manager:
                 skipped.append(str(e))
         return {"added": added, "skipped": skipped}
 
+    # ---------- Backup ----------
+    def backup(self, path):
+        write_backup(path, self.store, self.photos)
+
+    async def _restore_file(self):
+        """Vom Installer abgelegtes Backup beim ersten Start uebernehmen."""
+        path = os.path.join(os.path.dirname(self.store.path), "restore.zip")
+        if not os.path.exists(path):
+            return
+        try:
+            await self.restore(path)
+            print("Backup übernommen", flush=True)
+            os.remove(path)
+        except (ValueError, OSError) as e:
+            print(f"Backup nicht übernommen: {e}", flush=True)
+            os.replace(path, path + ".fehler")
+
+    async def restore(self, path):
+        """Ersetzt alles durch das Backup. Ist es unbrauchbar, bleibt der bisherige Stand unveraendert."""
+        new = read_backup(path)
+        for b in new["blinds"]:
+            b["ip"] = self.s.check_ip(b["ip"])
+        old = self.store.blinds, self.store.schedules, self.store.settings
+        self.store.blinds = new["blinds"]
+        self.store.settings = clean_settings(new["settings"])
+        try:
+            self.set_schedules(new["schedules"])
+        except (ValueError, TypeError, AttributeError) as e:
+            self.store.blinds, self.store.schedules, self.store.settings = old
+            self.store.save()
+            raise ValueError(f"Die Zeitpläne im Backup sind ungültig: {e}")
+        self.batch += 1
+        tasks = list(self.tasks.values())
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        self.tasks.clear()
+        self.rt.clear()
+        for b in self.store.blinds:
+            self._watch(b)
+        restore_photos(path, new["photos"], self.photos)
+        self.weather, self.weather_try = None, 0
+        self.notify()
+        return new["hotspot"]
+
+    async def job_restore(self, path):
+        try:
+            self.say("Stelle das Backup wieder her …")
+            online = any(r.online for r in self.rt.values())
+            hotspot = await self.restore(path)
+            password = str(hotspot.get("passwort") or "")
+            text = f"Backup wiederhergestellt: {len(self.store.blinds)} Rollläden"
+            if re.fullmatch(r"[!-~]{8,63}", password) and password != self.s.hotspot_password:
+                if online:  # sonst verloeren die gerade verbundenen Shellys den Hotspot
+                    text += ". Das Hotspot-Passwort bleibt, weil Shellys damit verbunden sind"
+                else:
+                    self.say("Starte den Hotspot mit dem Passwort aus dem Backup …")
+                    await self.wifi.set_password(password)
+                    self.store.save_hotspot(password)
+                    self.s.hotspot_password, self.password_changed = password, True
+            self.say(text)
+        finally:
+            if os.path.exists(path):
+                os.remove(path)
+
     # ---------- Einrichtung (immer nur ein Vorgang gleichzeitig) ----------
     def start_job(self, kind, coro_func, *args):
         if self.job["running"]:
@@ -409,35 +535,6 @@ class Manager:
         n = len(self.job["results"])
         self.say(f"{n} Shelly{'s' if n != 1 else ''} gefunden")
 
-    @staticmethod
-    def _legacy():
-        with open(LEGACY, encoding="utf-8") as f:
-            return parse_import(json.load(f))
-
-    async def job_legacy(self):
-        """Adressen aus frueheren BlindControl-Staenden pruefen, nur antwortende uebernehmen."""
-        items = self._legacy()
-        self.say(f"Prüfe {len(items)} frühere Adressen …")
-        known = {b["ip"] for b in self.store.blinds}
-        items = [i for i in items if i["ip"] not in known]
-
-        async def probe(it):
-            try:
-                return await self.shelly(self.s.check_ip(it["ip"])).info()
-            except (ShellyError, ValueError):
-                return None
-
-        added = 0
-        for it, d in zip(items, await asyncio.gather(*(probe(i) for i in items))):
-            if d:
-                try:
-                    self.add(it["name"], it["ip"], it["up"], it["down"], d["mac"])
-                    added += 1
-                except ValueError:
-                    pass  # dasselbe Geraet unter zweiter Adresse
-        self.say(f"{added} frühere{'r' if added == 1 else ''} Shelly{'s' if added != 1 else ''} übernommen"
-                 if added else "Unter den früheren Adressen antwortet kein weiterer Shelly")
-
     async def job_wifi_scan(self):
         self.say("Suche neue Shellys (WLAN der vorhandenen ist kurz unterbrochen) …")
         self.job["results"] = await self.wifi.scan()
@@ -446,11 +543,14 @@ class Manager:
                  "Keine neuen Shellys gefunden. Ist das Gerät im Auslieferungszustand und in Reichweite?")
 
     async def _free_ip(self):
-        """Freie feste Adresse .2 bis .199: nicht angelegt, nicht benutzt und frueher nie vergeben."""
-        used = {b["ip"] for b in self.store.blinds} | {self.s.hotspot_ip} | {i["ip"] for i in self._legacy()}
+        """Freie feste Adresse .21 bis .199: nicht angelegt und nicht benutzt.
+
+        .2 bis .20 bleiben frei: Dort koennen noch Shellys aus der ersten Version auftauchen.
+        """
+        used = {b["ip"] for b in self.store.blinds} | {self.s.hotspot_ip}
         for h in self.s.shelly_net.hosts():
             ip = str(h)
-            if ip in used or int(ip.split(".")[-1]) > 199:
+            if ip in used or not 21 <= int(ip.split(".")[-1]) <= 199:
                 continue
             try:
                 await self.shelly(ip).info(timeout=1.5)
@@ -458,7 +558,8 @@ class Manager:
                 return ip
         raise ValueError("Keine freie IP-Adresse mehr")
 
-    async def job_onboard(self, ssid, password, name, up, down):
+    async def job_onboard(self, ssid, password, name, up, down, others=()):
+        self.job["results"] = others = list(others)
         if not self.s.hotspot_password:
             raise ValueError("Das Hotspot-Passwort ist nicht bekannt")
         self.say("Suche freie Adresse …")
@@ -483,7 +584,8 @@ class Manager:
             raise ShellyError("Unter der neuen Adresse antwortet ein anderer Shelly")
         self.say("Stelle auf Rollladen-Modus um …")
         await sh.make_cover(clean_time(up), clean_time(down))
-        self.add(name, ip, up, down, d["mac"])
+        self.job["blind"] = self.add(name, ip, up, down, d["mac"])["id"]
+        self.job["results"] = [o for o in others if o["ssid"] != ssid]
         self.say("Fertig eingerichtet")
 
     async def job_password(self, new):

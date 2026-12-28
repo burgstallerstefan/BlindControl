@@ -51,7 +51,7 @@ echo "== BlindControl"
 cp -r --no-preserve=ownership image/files/. "$ROOT/"
 mkdir -p "$ROOT/opt/blindcontrol/a" "$ROOT/boot/firmware"
 ln -sfn a "$ROOT/opt/blindcontrol/aktuell"
-tar -c --exclude=__pycache__ --owner=0 --group=0 server config | tar -x -C "$ROOT/opt/blindcontrol/a"
+tar -c --exclude=__pycache__ --owner=0 --group=0 server | tar -x -C "$ROOT/opt/blindcontrol/a"
 [ -z "${VERSION:-}" ] || echo "__version__ = \"$VERSION\"" > "$ROOT/opt/blindcontrol/a/server/blindcontrol/__init__.py"
 cat > "$ROOT/etc/fstab" <<'F'
 LABEL=bc-stick / ext4 defaults,noatime 0 1
@@ -99,8 +99,8 @@ printf 'label: dos\nstart=4MiB, size=%sMiB, type=c, bootable\nstart=%sMiB, size=
 PW=${HOTSPOT_PASSWORT:-} python3 -c 'import os,sys
 sys.stdout.write(sys.stdin.read().replace("@PASSWORT@", os.environ["PW"]).replace("\n", "\r\n"))' \
   < image/boot/blindcontrol.txt > "$BOOT/blindcontrol.txt"
-# Eigene Fotos fuer den Sperrbildschirm: FOTOS=/ordner (nur fuer private Images)
-rm -rf "$BOOT/fotos"; [ -z "${FOTOS:-}" ] || { mkdir "$BOOT/fotos"; cp "$FOTOS"/*.jpg "$BOOT/fotos/"; }
+# Eigenes Backup zum Auswaehlen im Installer: BACKUP=/pfad/backup.zip (nur fuer private Images)
+rm -rf "$BOOT/fotos" "$BOOT/backup.zip"; [ -z "${BACKUP:-}" ] || cp "$BACKUP" "$BOOT/backup.zip"
 FAT=$WORK/boot.vfat
 rm -f "$FAT"; truncate -s ${BOOT_MB}M "$FAT"
 mkfs.vfat -F 32 -n BCSTICK "$FAT" >/dev/null

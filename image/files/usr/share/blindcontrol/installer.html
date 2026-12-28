@@ -9,6 +9,7 @@ h1{font-size:1.6rem;margin:0 0 6px;letter-spacing:-.01em}p{margin:0 0 20px;color
 button{font:inherit;color:inherit;background:#263441;border:0;border-radius:14px;padding:16px 22px;min-height:60px;cursor:pointer}
 button:active{background:#344553}button:disabled{opacity:.4}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:14px}.two button{text-align:left}.two b,.two span{display:block}.two b{font-size:1.15rem;margin-bottom:4px}.two button{padding:22px;border-radius:18px}.two span{color:#9fb1bf;font-size:.9rem}
+.src{display:grid;gap:10px;margin-bottom:20px}.src button{text-align:left;border:2px solid transparent}.src button.on{border-color:#8cc7f2}.src b,.src span{display:block}.src span{color:#9fb1bf;font-size:.9rem}
 .main{background:#8cc7f2;color:#0a2235;font-weight:600}.end{display:flex;gap:12px;justify-content:flex-end}
 .bar{height:16px;border-radius:8px;background:#263441;overflow:hidden;margin-bottom:12px}.bar i{display:block;height:100%;background:#8cc7f2;width:0;transition:width .6s}
 #card{padding:12px 16px;border-radius:12px;background:#19242f;margin-top:18px;color:#9fb1bf}#card.bad{color:#8cc7f2}
@@ -17,7 +18,7 @@ button:active{background:#344553}button:disabled{opacity:.4}
 <section id="wahl"><h1>Was möchtest du installieren?</h1><p>Wird auf die SD-Karte dieses Pi installiert.</p>
  <div class="two"><button data-r="server"><b>Main Application</b><span>Hotspot für die Shellys, Steuerung und Zeitpläne</span></button>
  <button data-r="anzeige"><b>Repeater Application</b><span>Touchscreen mit der Oberfläche im anderen Stockwerk</span></button></div><div id="card"></div></section>
-<section id="frage" hidden><h1 id="q"></h1><p id="qt"></p><div class="end"><button id="no">Zurück</button><button id="yes" class="main">Löschen und installieren</button></div></section>
+<section id="frage" hidden><h1 id="q"></h1><p id="qt"></p><div class="src" id="src"></div><div class="end"><button id="no">Zurück</button><button id="yes" class="main">Löschen und installieren</button></div></section>
 <section id="laeuft" hidden><h1>Installation läuft</h1><p>Bitte nicht ausschalten und nichts abziehen.</p><div class="bar"><i id="bar"></i></div><div id="txt"></div></section>
 <section id="fertig" hidden><h1>Fertig installiert</h1><p id="kept"></p><p>Jetzt den USB-Stick abziehen. Der Pi startet danach von selbst neu.</p><div class="end"><button id="re">Neu starten</button></div></section>
 <section id="fehler" hidden><h1>Installation fehlgeschlagen</h1><p class="err" id="err"></p><div class="end"><button id="again" class="main">Noch einmal versuchen</button></div></section>
@@ -29,12 +30,16 @@ for(const s of ["wahl","frage","laeuft","fertig","fehler"])$(s).hidden=s!==v;
 const c=S.card,ok=c&&c.ok;$("card").className=ok?"":"bad";
 $("card").textContent=!c?"Bitte eine SD-Karte einstecken (mindestens 4 GB).":ok?"SD-Karte gefunden: "+String(c.gb).replace(".",",")+" GB":"Diese SD-Karte ("+String(c.gb).replace(".",",")+" GB) geht nicht: "+c.why;
 document.querySelectorAll("[data-r]").forEach(b=>b.disabled=!ok);$("yes").disabled=!ok;
-$("q").textContent=N[role]+" installieren?";$("qt").textContent="Alles auf der SD-Karte"+(c?" ("+String(c.gb).replace(".",",")+" GB)":"")+" wird gelöscht. Vorhandene BlindControl-Einstellungen werden vorher gesichert.";
+$("q").textContent=N[role]+" installieren?";$("qt").textContent="Alles auf der SD-Karte"+(c?" ("+String(c.gb).replace(".",",")+" GB)":"")+" wird gelöscht. "+(role==="server"?" Womit soll die Main Application starten?":"");
 $("bar").style.width=S.percent+"%";$("txt").textContent=S.text;$("err").textContent=S.error;
 $("kept").textContent="Dieser Pi ist jetzt: "+N[S.role]+"."+(S.kept&&S.kept.length?" Übernommen: "+S.kept.join(", ")+".":"")}
+const SRC={card:["Bisherige Einstellungen behalten","Von der eingesteckten SD-Karte gesichert"],backup:["Backup vom Stick nehmen","Rollläden, Zeiten, Fotos und Hotspot-Passwort"],empty:["Leer starten","Frisches System ohne Daten"]};let source="empty";
+async function choose(){let list=[];if(role==="server")try{list=(await(await fetch("/api/check",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"})).json()).sources}catch{}
+source=list[0]||"empty";const all=role==="server"?[...list,"empty"]:[];
+$("src").replaceChildren(...all.map(k=>{const b=document.createElement("button"),t=document.createElement("b"),u=document.createElement("span");t.textContent=SRC[k][0];u.textContent=SRC[k][1];b.append(t,u);b.className=k===source?"on":"";b.onclick=()=>{source=k;[...$("src").children].forEach(x=>x.className=x===b?"on":"")};return b}));ask=true;draw()}
 async function poll(){try{S=await(await fetch("/api/state")).json();draw()}catch{}}
-document.querySelectorAll("[data-r]").forEach(b=>b.onclick=()=>{role=b.dataset.r;ask=true;draw()});
-$("no").onclick=()=>{ask=false;draw()};$("yes").onclick=()=>{ask=retry=false;post("install",{role})};
+document.querySelectorAll("[data-r]").forEach(b=>b.onclick=()=>{role=b.dataset.r;b.disabled=true;choose()});
+$("no").onclick=()=>{ask=false;draw()};$("yes").onclick=()=>{ask=retry=false;post("install",{role,source})};
 $("again").onclick=()=>{retry=true;ask=false;draw()};$("re").onclick=()=>post("reboot");
 poll();setInterval(poll,1000);
 </script></body></html>

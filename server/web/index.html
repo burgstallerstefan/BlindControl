@@ -72,12 +72,12 @@
       </div>
 
       <div class="no-kiosk">
-        <h2>Sicherung</h2>
+        <h2>Backup</h2>
         <div class="group">
-          <a class="item" href="/api/export" download="blindcontrol.json"><span><b>Einstellungen speichern</b><small>Rollläden und Zeitpläne als JSON-Datei</small></span><svg><use href="#i-next"/></svg></a>
-          <button class="item" id="do-import"><span><b>Einstellungen laden</b><small>Auch die alte Config.json</small></span><svg><use href="#i-next"/></svg></button>
+          <a class="item" href="/api/backup" download><span><b>Backup speichern</b><small>Alles in einer Datei. Enthält das Hotspot-Passwort, also privat aufbewahren</small></span><svg><use href="#i-next"/></svg></a>
+          <button class="item" id="do-import"><span><b>Backup wiederherstellen</b><small>Ersetzt alle Einstellungen. Die alte Config.json geht auch</small></span><svg><use href="#i-next"/></svg></button>
         </div>
-        <input type="file" id="file" accept=".json,application/json" hidden>
+        <input type="file" id="file" accept=".zip,.json,application/zip,application/json" hidden>
       </div>
     </section>
   </main>

@@ -38,13 +38,20 @@ async function api(method, path, data) {
 
 /* ---------- Dialog und Bildschirmtastatur ---------- */
 const dlg = $("#dlg"), form = $("#dlg form");
+let onLeave = null; // z. B. eine laufende Zeitmessung anhalten
+function clearDialog() {
+  const f = onLeave; onLeave = null; f?.();
+  $("#kbd").hidden = true; form.classList.remove("kbd-open"); document.body.append($("#kbd")); form.replaceChildren();
+}
 function dialog(title, content, buttons) {
+  clearDialog();
   form.replaceChildren(el("h2", { tabIndex: -1, autofocus: true }, title), ...content,
     el("div", { class: "end" }, el("button", { type: "button", onclick: () => dlg.close() }, "Abbrechen"), ...buttons));
   if (!dlg.open) dlg.showModal();
 }
 form.addEventListener("submit", e => { e.preventDefault(); $(".primary", form)?.click(); });
-dlg.addEventListener("close", () => { $("#kbd").hidden = true; form.classList.remove("kbd-open"); document.body.append($("#kbd")); form.replaceChildren(); });
+// Das Ereignis kommt verzoegert: Ist inzwischen der naechste Dialog offen, darf er nicht geleert werden
+dlg.addEventListener("close", () => { if (!dlg.open) clearDialog(); });
 function confirmBox(title, text, yes, fn) {
   dialog(title, [el("p", {}, text)], [el("button", { type: "button", class: "primary", onclick: () => { dlg.close(); fn(); } }, yes)]);
 }
@@ -377,8 +384,7 @@ function addDialog() {
   const go = p => () => { dlg.close(); show("setup"); api("POST", p, {}); };
   dialog("Rollladen hinzufügen", [el("div", { class: "group" },
     choice("Neuer Shelly", "Frisch ausgepackt oder zurückgesetzt", () => confirmBox("Neue Shellys suchen", "Der Hotspot ist dafür etwa eine Minute aus. Vorhandene Rollläden lassen sich so lange nur am Wandtaster bedienen.", "Suchen", go("setup/wifi-scan"))),
-    choice("Shelly ist schon im Netz", "Sucht alle verbundenen Geräte", go("setup/scan")),
-    choice("Vom alten System übernehmen", "Prüft die früheren IP-Adressen", go("setup/legacy")))], []);
+    choice("Shelly ist schon im Netz", "Sucht alle verbundenen Geräte", go("setup/scan")))], []);
 }
 $("#do-add").onclick = $("#empty-add").onclick = addDialog;
 $("#do-auto").onclick = () => api("PUT", "auto-update", { on: !S.auto_update });
@@ -415,6 +421,10 @@ $("#do-import").onclick = () => $("#file").click();
 $("#file").onchange = async e => {
   const f = e.target.files[0]; e.target.value = "";
   if (!f) return;
+  if (/\.zip$/i.test(f.name)) return confirmBox("Backup wiederherstellen", "Alle Rollläden, Zeitpläne, Fotos und Einstellungen werden durch das Backup ersetzt.", "Wiederherstellen", async () => {
+    let r, d; try { r = await fetch("/api/restore", { method: "POST", headers: { "Content-Type": "application/zip" }, body: f }); d = await r.json(); } catch { return toast("Main-Pi nicht erreichbar"); }
+    if (!r.ok) toast(d.error || "Fehler"); else $("#page").scrollTo(0, 0);
+  });
   let d; try { d = JSON.parse(await f.text()); } catch { return toast("Die Datei ist kein gültiges JSON"); }
   const r = await api("POST", "import", d);
   if (r) toast(`${r.added} übernommen` + (r.skipped.length ? `, ${r.skipped.length} übersprungen (${r.skipped[0]})` : ""));
@@ -431,8 +441,72 @@ function testButtons(ip) {
   const t = d => () => toast("Moment …") || api("POST", "setup/test", { ip, dir: d }).then(r => r && toast("Fährt 1,5 Sekunden"));
   return [el("button", { type: "button", onclick: t("open") }, "Kurz hoch"), el("button", { type: "button", onclick: t("close") }, "Kurz runter")];
 }
+/* Neuer Rollladen: kurz fahren, benennen, Zeiten messen */
+let awaiting = false;
+function whichWindow(b) {
+  const [f, name] = field("Name des Fensters", { value: /^Rollladen \d+$/.test(b.name) ? "" : b.name, placeholder: "z. B. Küche", maxLength: 40 });
+  const save = async () => {
+    if (!name.value.trim()) return toast("Bitte einen Namen eingeben");
+    return await api("PATCH", "blinds/" + b.id, { name: name.value });
+  };
+  dialog("Welches Fenster ist das?", [el("p", {}, "Lass den Rollladen kurz fahren und schau, welcher sich bewegt."),
+    el("div", { class: "chips" }, ...testButtons(b.ip).reverse(), el("button", { type: "button", onclick: async () => { if (await api("POST", `blinds/${b.id}/invert`, {})) toast("Richtung getauscht"); } }, "Fährt verkehrt herum")), f],
+    [el("button", { type: "button", onclick: async () => { if (await save()) dlg.close(); } }, "Zeiten später"),
+     el("button", { type: "button", class: "primary", onclick: async () => { if (await save()) measureDialog({ ...b, name: name.value.trim() }); } }, "Zeiten messen")]);
+}
+function measureDialog(b) {
+  const STEPS = [["open", "Zuerst ganz nach oben", "Damit die Messung am Anschlag beginnt."], ["close", "Jetzt nach unten", "Die Zeit läuft mit."], ["open", "Und wieder nach oben", "Die Zeit läuft mit."]];
+  const head = el("h3"), text = el("p", { class: "muted" }), clock = el("div", { class: "step" }), go = el("button", { type: "button", class: "primary" });
+  const again = el("button", { type: "button", hidden: true, onclick: () => { since = halted = 0; draw(); } }, "Nein, nochmal");
+  let step = 0, since = 0, halted = 0, seen = false, times = [];
+  const stop = () => api("POST", `blinds/${b.id}/stop`, {});
+  const draw = () => {
+    const [dir, t, sub] = STEPS[step], end = dir === "open" ? "oben" : "unten";
+    head.textContent = `Schritt ${step + 1} von 3: ${t}`;
+    text.textContent = halted ? `Der Rollladen hat angehalten. Steht er ganz ${end}?` : since ? `Tippe genau dann, wenn der Rollladen ganz ${end} steht.` : sub;
+    clock.textContent = since ? `${(((halted || performance.now()) - since) / 1000).toFixed(1).replace(".", ",")} s` : "–";
+    go.textContent = halted ? "Ja" : since ? `Ist ganz ${end}` : "Fahrt starten"; again.hidden = !halted;
+  };
+  const next = async () => {
+    since = halted = 0; go.disabled = true;
+    const r = await api("POST", `blinds/${b.id}/measured`, {});
+    go.disabled = false;
+    if (r) { times[step] = r.seconds; if (++step === 3) return done(); }
+    draw();
+  };
+  const done = () => {
+    const [down, up] = [times[1], times[2]];
+    dialog("Fertig gemessen", [el("p", {}, `„${b.name}“: runter ${String(down).replace(".", ",")} s, hoch ${String(up).replace(".", ",")} s.`)],
+      [S.blinds.length > 1 && el("button", { type: "button", onclick: () => timesDialog(b, up, down) }, "Auch für andere Fenster …"),
+       el("button", { type: "button", class: "primary", onclick: async () => { if (await api("PUT", "times", { blinds: [b.id], up, down })) { dlg.close(); toast("Gespeichert"); } } }, "Speichern")].filter(Boolean));
+  };
+  go.onclick = async () => {
+    if (since) return next();
+    go.disabled = true;
+    const r = await api("POST", `blinds/${b.id}/measure`, { dir: STEPS[step][0] });
+    go.disabled = false;
+    if (!head.isConnected) return r && stop(); // inzwischen abgebrochen
+    if (r) { since = performance.now(); seen = false; draw(); }
+  };
+  dialog(`${b.name}: Zeiten messen`, [head, text, clock], [again, go]);
+  const timer = setInterval(() => {
+    if (!since || halted) return;
+    touched = Date.now(); // der Sperrbildschirm wartet so lange
+    const now = S.blinds.find(x => x.id === b.id);
+    if (["opening", "closing"].includes(now?.state)) seen = true;
+    else if (seen) halted = performance.now(); // Shelly hat den Anschlag selbst erkannt oder jemand hat gestoppt
+    draw();
+  }, 100);
+  onLeave = () => { clearInterval(timer); if (since) stop(); };
+  draw();
+}
 function renderSetup() {
   const j = S.job;
+  if (awaiting && !j.running && j.kind === "onboard") {
+    awaiting = false;
+    const b = S.blinds.find(x => x.id === j.blind);
+    if (b && !dlg.open) whichWindow(b);
+  }
   $("#job").hidden = !j.text && !j.error;
   $("#job").classList.toggle("err", !!j.error); $("#job .spin").hidden = !j.running;
   $("#job-text").textContent = j.error || j.text;
@@ -453,13 +527,15 @@ function renderSetup() {
       } }, "Verbinden")));
     if (r.ssid) return el("div", { class: "row" }, el("div", { class: "t" }, el("b", {}, r.ssid), el("span", {}, `Signal ${r.signal} %`)),
       el("div", { class: "acts" }, el("button", { class: "primary", onclick: () => {
-        const [pf, pw] = field("Passwort des Shelly-WLANs", { type: "password" });
-        blindForm("Neuen Shelly einrichten", {}, r.secured ? [pf] : [], d => api("POST", "setup/onboard", { ...d, ssid: r.ssid, password: pw.value }));
+        const go = async pw => { if (await api("POST", "setup/onboard", { ssid: r.ssid, password: pw })) { dlg.close(); awaiting = true; } };
+        if (!r.secured) return go("");
+        const [f, i] = field("Passwort des Shelly-WLANs", { type: "password" });
+        dialog(r.ssid, [f], [el("button", { type: "button", class: "primary", onclick: () => go(i.value) }, "Einrichten")]);
       } }, "Einrichten")));
     const mine = S.blinds.find(b => b.ip === r.ip);
     return el("div", { class: "row" }, el("div", { class: "t" }, el("b", {}, mine ? mine.name : r.name || r.model || "Shelly"), el("span", {}, `${r.ip}, ${r.mac}`)),
       el("div", { class: "acts" }, ...testButtons(r.ip), mine ? el("button", { disabled: true }, "Angelegt") :
-        el("button", { class: "primary", onclick: () => blindForm("Rollladen anlegen", { name: r.name }, [el("p", { class: "muted" }, "Wofür ist dieses Gerät? Zum Erkennen kurz fahren lassen:"), el("div", { class: "chips" }, ...testButtons(r.ip))], d => api("POST", "setup/adopt", { ...d, ip: r.ip })) }, "Anlegen")));
+        el("button", { class: "primary", onclick: async () => { const x = await api("POST", "setup/adopt", { ip: r.ip, name: r.name || "" }); if (x) whichWindow({ id: x.id, ip: r.ip, name: r.name || "" }); } }, "Anlegen")));
   }));
   if (changed("manage", S.blinds.map(b => [b.id, b.name, b.ip, b.up, b.down, b.calibrated, b.online, b.profile, b.error]))) $("#manage").replaceChildren(...(S.blinds.length ? S.blinds.map(b =>
     choice(b.name, `${b.ip}, ${b.online === false || b.error ? status(b) : b.calibrated ? "eingemessen" : `hoch ${b.up} s, runter ${b.down} s`}`, () => editDialog(b))) : [el("p", { class: "item muted" }, "Noch keine angelegt.")]));
@@ -476,7 +552,8 @@ function timesDialog(b, up, down) {
 function editDialog(b) {
   const x = (t, c, f) => el("button", { type: "button", class: c, onclick: f }, t);
   blindForm(b.name, b, [el("div", { class: "chips" }, ...testButtons(b.ip),
-    b.profile === "cover" && x("Einmessen", "", () => confirmBox("Einmessen", `„${b.name}“ fährt einmal ganz auf und zu. Danach kennt der Shelly die genaue Position. Der Motor braucht dafür Endschalter.`, "Starten", () => api("POST", `blinds/${b.id}/calibrate`, {}))),
+    b.profile === "cover" && !b.calibrated && x("Zeiten messen", "", () => measureDialog(b)),
+    b.profile === "cover" && x("Automatisch einmessen", "", () => confirmBox("Einmessen", `„${b.name}“ fährt einmal ganz auf und zu. Danach kennt der Shelly die genaue Position. Der Motor braucht dafür Endschalter.`, "Starten", () => api("POST", `blinds/${b.id}/calibrate`, {}))),
     b.profile === "cover" && x("Richtung tauschen", "", async () => { if (await api("POST", `blinds/${b.id}/invert`, {})) toast("Richtung getauscht"); }),
     S.blinds.length > 1 && x("Zeiten übernehmen …", "", () => {
       const [up, down] = [...form.querySelectorAll("input[inputmode=decimal]")].map(secs);
