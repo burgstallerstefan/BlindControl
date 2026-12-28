@@ -55,6 +55,25 @@ def say(text, percent):
     print(f"{percent:3d} % {text}", flush=True)
 
 
+def old_config(mnt):
+    """Juengste Config.json der ersten BlindControl-Version, in der Rolllaeden stehen."""
+    found = []
+    for top in ("home", "root", "opt", "srv", "BlindControl"):
+        for folder, dirs, files in os.walk(f"{mnt}/{top}"):
+            dirs[:] = [d for d in dirs if d[0] != "." and d != "node_modules"
+                       and folder.count("/") - mnt.count("/") < 9]
+            found += [f"{folder}/{f}" for f in files if f.lower() == "config.json"]
+    found += glob.glob(mnt + "/Config.json")
+    good = []
+    for p in found:
+        try:
+            if os.path.getsize(p) < 2**20 and json.load(open(p, encoding="utf-8-sig")).get("Blinds"):
+                good.append((os.path.getmtime(p), p))
+        except (ValueError, AttributeError, OSError):
+            pass
+    return max(good)[1] if good else None
+
+
 def rescue(dev):
     """Sichert Einstellungen von der Karte auf den Stick, bevor sie geloescht wird."""
     mnt = "/run/bc-alt"
@@ -77,17 +96,11 @@ def rescue(dev):
                     break  # der Stick ist klein, lieber einzelne Fotos verlieren
                 os.makedirs(SAVE + "/fotos", exist_ok=True)
                 shutil.copyfile(p, f"{SAVE}/fotos/{os.path.basename(p)}")
-            old = [p for pat in ("home/*/BlindControl", "home/*/blindcontrol", "BlindControl", ".")
-                   for p in glob.glob(f"{mnt}/{pat}/Config.json")]
-            for p in old:
-                try:
-                    if json.load(open(p, encoding="utf-8-sig")).get("Blinds"):
-                        shutil.rmtree(SAVE)
-                        os.makedirs(SAVE)
-                        shutil.copyfile(p, f"{SAVE}/Config.json")
-                        break
-                except (ValueError, AttributeError, OSError):
-                    pass
+            old = old_config(mnt)
+            if old:
+                shutil.rmtree(SAVE)
+                os.makedirs(SAVE)
+                shutil.copyfile(old, f"{SAVE}/Config.json")
         finally:
             run("umount", mnt)
     os.sync()
@@ -134,7 +147,8 @@ def install(role, source):
         raise RuntimeError("Keine passende SD-Karte gefunden")
     disk, dst = "/dev/" + c["dev"], "/run/bc-ziel"
     say("Sichere vorhandene Einstellungen …", 1)
-    rescue(c["dev"])
+    if role == "server" or not os.path.isdir(SAVE) or not os.listdir(SAVE):
+        rescue(c["dev"])  # die Karte des Repeaters darf die Sicherung des Main-Pi nicht verdraengen
     say("Bereite die SD-Karte vor …", 4)
     run("wipefs", "-a", disk)
     run("sfdisk", "-q", "--wipe", "always", "--wipe-partitions", "always", disk,
@@ -229,6 +243,10 @@ def take_over(dst, source):
         os.chmod(data + "/restore.zip", 0o600)
         if content["hotspot"].get("passwort"):
             write_hotspot(dst, {"quelle": "txt"} | content["hotspot"])
+        if not content["blinds"] and os.path.exists(SAVE + "/Config.json"):
+            # Backup ohne Rolllaeden: Namen und Adressen von der alten Karte dazunehmen
+            shutil.copyfile(SAVE + "/Config.json", f"{dst}{BOOT}/import.json")
+            return ["Backup", "Rollladen-Liste der alten Karte"]
         return ["Backup"]
     if source != "card":
         return []

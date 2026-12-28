@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import time
 from datetime import datetime
 
@@ -316,6 +317,49 @@ def test_installer_role_file():
     text = "# x\r\nrolle=installer\r\nautomatisch=server\r\nhotspot_passwort=geheim123\r\n"
     assert ns["set_role"](text, "server") == "# x\r\nrolle=server\r\nautomatisch=\r\nhotspot_passwort=geheim123\r\n"
     assert "geheim" not in ns["set_role"](text, "anzeige")
+
+
+async def test_installer_rescues_old_list(tmp_path):
+    """Alte Karte der ersten Version, Backup ohne Rolllaeden: beides landet auf dem neuen System."""
+    path = "image/files/usr/local/lib/blindcontrol/installer.py"
+    ns = {"__name__": "installer"}
+    exec(compile(open(path).read().replace("STICK = root_disk()", 'STICK = "sda"'), path, "exec"), ns)
+    card, dst, stick = tmp_path / "karte", tmp_path / "ziel", tmp_path / "stick"
+    old = {"Blinds": [{"name": "Küche", "ip": "127.0.8.2", "uptime": 21, "downtime": 19}]}
+    for folder, text, age in (("home/pi/app/deep/er", json.dumps(old), 50), ("home/pi/.cache", json.dumps({"Blinds": [{"ip": "1"}]}), 0),
+                              ("home/pi/leer", '{"Blinds": []}', 0), ("opt/x", "kaputt", 0), ("srv/y", "[1]", 0), ("opt/alt", json.dumps(old).replace("Küche", "Uralt"), 99)):
+        (card / folder).mkdir(parents=True)
+        (card / folder / "Config.json").write_text(text)
+        os.utime(card / folder / "Config.json", (time.time() - age, time.time() - age))
+    assert ns["old_config"](str(card)) == str(card / "home/pi/app/deep/er/Config.json")
+    assert ns["old_config"](str(tmp_path / "gibtsnicht")) is None
+    boot = ns["BOOT"]
+    ns["SAVE"] = str(stick / "sicherung")
+    (stick / "sicherung").mkdir(parents=True)
+    (dst / boot.strip("/")).mkdir(parents=True)
+    (dst / boot.strip("/") / "blindcontrol.txt").write_text("hotspot_passwort=\n")
+    (stick / "sicherung" / "Config.json").write_text(json.dumps(old))
+    make_zip(stick / "backup.zip", {"format": "blindcontrol-backup", "blinds": [], "hotspot": {"passwort": "geheim123"}})
+    content = {"blinds": [], "hotspot": {"passwort": "geheim123"}}
+    ns["backup_content"] = lambda: content
+    ns["BOOT"] = str(stick)
+    (dst / str(stick).strip("/")).mkdir(parents=True)
+    (dst / str(stick).strip("/") / "blindcontrol.txt").write_text("hotspot_passwort=\n")
+    assert ns["take_over"](str(dst), "backup") == ["Backup", "Rollladen-Liste der alten Karte"]
+    data, imp = dst / "var/lib/blindcontrol", dst / str(stick).strip("/") / "import.json"
+    assert json.loads((data / "hotspot.json").read_text())["passwort"] == "geheim123"
+    wifi = await start_world()  # erster Start des neuen Main-Pi
+    m = Manager(Settings({"BC_SIM": "1", "BC_IMPORT": str(imp)}), Store(str(data)), wifi)
+    await m.start()
+    try:
+        assert [(b["name"], b["ip"], b["up"], b["down"]) for b in m.store.blinds] == [("Küche", "127.0.8.2", 21, 19)]
+    finally:
+        await m.stop()
+        for d in wifi.running:
+            await d.stop()
+    imp.unlink()
+    content["blinds"] = [{"ip": "127.0.8.3"}]  # Backup mit Rolllaeden hat Vorrang
+    assert ns["take_over"](str(dst), "backup") == ["Backup"] and not imp.exists()
 
 
 VIENNA = {"name": "Wien"}
