@@ -153,6 +153,20 @@ async def test_change_password(world, monkeypatch):
     assert m.wifi.password == "neuesPasswort1" == m.s.hotspot_password
     assert all(d.sta["pass"] == "neuesPasswort1" for d in dev.values())
 
+    # Im Andrang der Suche uebersehen: noch einmal einzeln fragen
+    from blindcontrol.shelly import Shelly
+    real = Shelly.info
+
+    async def crowded(self, timeout=4):
+        if timeout == 3 and self.ip == "127.0.8.2":
+            raise ShellyError("zu langsam")
+        return await real(self, timeout)
+    monkeypatch.setattr(Shelly, "info", crowded)
+    d3.reject = None
+    assert not (await job(m, c, "setup/password", {"password": "viertes1234"}))["error"]
+    assert dev["127.0.8.2"].sta["pass"] == "viertes1234" == m.wifi.password
+    assert not (await job(m, c, "setup/password", {"password": "neuesPasswort1"}))["error"]
+
     # Ausgeschalteter Rollladen: gar nicht erst anfangen
     m.add("Aus", "127.0.8.99")
     j = await job(m, c, "setup/password", {"password": "drittes123"})

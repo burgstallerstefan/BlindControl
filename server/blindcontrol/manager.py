@@ -658,16 +658,19 @@ class Manager:
         self.say("Suche alle Shellys am Hotspot …")
         gate = asyncio.Semaphore(60)
 
-        async def probe(ip):
+        async def probe(ip, timeout=3):
             async with gate:
                 try:
-                    return ip, (await self.shelly(ip).info(timeout=3))["mac"]
+                    return ip, (await self.shelly(ip).info(timeout=timeout))["mac"]
                 except ShellyError:
                     return None
 
         ips = [str(h) for h in self.s.shelly_net.hosts() if str(h) != self.s.hotspot_ip]
         devices = dict(filter(None, await asyncio.gather(*(probe(i) for i in ips))))
         names = {b["ip"]: b["name"] for b in self.store.blinds}
+        for ip in names:  # im Andrang uebersehen? Bekannte noch einmal einzeln und geduldiger fragen
+            if ip in ips and ip not in devices:
+                devices.update(filter(None, [await probe(ip, 10)]))
         missing = [n for ip, n in names.items() if ip in ips and ip not in devices]
         if missing:
             raise ValueError("Nichts geändert. Nicht erreichbar: " + ", ".join(missing) +
