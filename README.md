@@ -24,7 +24,7 @@ Auf dem Laufwerk `BCSTICK` liegt `blindcontrol.txt` mit Hotspot, IP-Adressen, Bi
 
 ### Pi 3B startet nicht vom Stick?
 
-Der **3B+** kann das ab Werk. Den **3B ohne Plus** einmalig in einem laufenden Raspberry Pi OS freischalten: `echo program_usb_boot_mode=1 | sudo tee -a /boot/config.txt` (ab Version 12 `/boot/firmware/config.txt`), neu starten. Oder mit Starthilfe: Eine SD-Karte mit FAT32 formatieren und nur die Datei `bootcode.bin` vom Laufwerk `BCSTICK` darauf kopieren, dazu eine leere Datei namens `timeout`. Diese Karte und den Stick einstecken und einschalten. Der Installer überschreibt die Karte danach mit dem fertigen System. (Eine alte Karte mit wichtigem `Config.json` dafür nicht formatieren, sondern die Datei vorher kopieren.)
+Der **3B+** kann das ab Werk. Den **3B ohne Plus** einmalig in einem laufenden Raspberry Pi OS freischalten: `f=/boot/firmware/config.txt; [ -f $f ] || f=/boot/config.txt; echo program_usb_boot_mode=1 | sudo tee -a $f && sudo reboot`. Oder mit Starthilfe: Eine SD-Karte mit FAT32 formatieren und nur die Datei `bootcode.bin` vom Laufwerk `BCSTICK` darauf kopieren, dazu eine leere Datei namens `timeout`. Diese Karte und den Stick einstecken und einschalten. Der Installer überschreibt die Karte danach mit dem fertigen System. (Eine alte Karte mit wichtigem `Config.json` dafür nicht formatieren, sondern die Datei vorher kopieren.)
 
 ## Einrichten
 
