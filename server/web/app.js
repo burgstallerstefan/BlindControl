@@ -482,8 +482,7 @@ function calDay(d) {
 const calRow = e => [el("span", { class: "when" }, calTime(e)), el("i", { class: `dot c${e.cal % 5}`, hidden: S.calendar.list.length < 2 }), el("b", {}, calTitle(e.title))];
 function renderCal() {
   const subs = S.calendar.list, bad = subs.find(c => c.error);
-  $("nav [data-view=cal]").hidden = !subs.length;
-  if (!subs.length && !$("#cal").hidden) show("home");
+  $("#cal-empty").hidden = subs.length > 0; $("#cal-more").hidden = $("#cal-list").hidden = !subs.length;
   $("#cal-text").textContent = !subs.length ? "Google, iCloud und andere abonnieren, nur zum Ansehen" : bad ? `${bad.name}: ${bad.error}` : subs.map(c => c.name).join(", ");
   if (!changed("cal", [CAL, subs, S.clock.date, CAL.filter(e => e.date === S.clock.date && isPast(e)).length])) return;
   const days = [...new Set(CAL.filter(e => e.date >= S.clock.date).map(e => e.date))];
@@ -523,7 +522,7 @@ function calAdd() {
     el("p", { class: "muted" }, "Google: calendar.google.com am PC öffnen, Einstellungen des Kalenders, „Privatadresse im iCal-Format“ kopieren und hier einfügen."), f1,
     el("details", {}, el("summary", {}, "Mit Anmeldung (CalDAV, z. B. iCloud oder Nextcloud)"), el("p", { class: "muted" }, "iCloud: Adresse caldav.icloud.com, dazu deine Apple-ID und ein app-spezifisches Passwort."), f2, f3)], [go]);
 }
-$("#do-cal").onclick = calDialog;
+$("#do-cal").onclick = $("#cal-more").onclick = calDialog; $("#cal-first").onclick = calAdd;
 
 /* ---------- Zeitplaene ---------- */
 const posText = p => p === 100 ? "Öffnen" : p === 0 ? "Schließen" : `Auf ${p} %`;
@@ -671,7 +670,8 @@ function addDialog() {
   const go = p => () => { dlg.close(); show("setup"); $("#page").scrollTo(0, 0); api("POST", p, {}); };
   dialog("Rollladen hinzufügen", [el("div", { class: "group" },
     choice("Neuer Shelly", "Frisch ausgepackt oder zurückgesetzt", () => confirmBox("Neue Shellys suchen", "Der Hotspot ist dafür etwa eine Minute aus. Vorhandene Rollläden lassen sich so lange nur am Wandtaster bedienen.", "Suchen", go("setup/wifi-scan"))),
-    choice("Shelly ist schon im Netz", "Sucht alle verbundenen Geräte", go("setup/scan")))], []);
+    choice("Shelly ist schon im Netz", "Sucht alle, die mit dem Hotspot am Repeater verbunden sind", go("setup/scan")),
+    choice("Im Heimnetz suchen", "Holt Shellys aus deinem eigenen WLAN zum Hotspot", go("setup/home-scan")))], []);
 }
 $("#do-add").onclick = $("#empty-add").onclick = addDialog;
 $("#do-home").onclick = () => confirmBox("Alle in Ausgangsposition", "Alle eingerichteten Rollläden fahren nacheinander versetzt ganz auf, bis zum Anschlag. Das dauert bis zu zwei Minuten. Anhalten geht jederzeit mit Stopp auf der Seite Rollläden. Bitte nur starten, wenn nichts im Weg ist.", "Alle auffahren", async () => {
@@ -788,6 +788,16 @@ function testButtons(ip) {
 }
 /* Neuer Rollladen: kurz fahren, benennen, Zeiten messen */
 let awaiting = false;
+const adopted = r => S.blinds.find(b => r.home ? b.mac === r.mac : b.ip === r.ip);
+function manyDialog(list) { // im Heimnetz ist nichts vorausgewaehlt, dort haengt vielleicht auch eine Lueftung
+  const id = r => r.mac || r.ssid, home = list.some(r => r.home), sel = new Set(home ? [] : list.map(id));
+  const go = el("button", { type: "button", class: "primary", onclick: async () => { if (await api("POST", "setup/many", { ids: [...sel] })) dlg.close(); } });
+  const rows = list.map(r => el("button", { type: "button", class: "item", role: "switch", onclick: () => { sel.has(id(r)) ? sel.delete(id(r)) : sel.add(id(r)); draw(); } }, el("span", {}, el("b", {}, r.name || r.ssid || r.model || "Shelly"), el("small", {}, r.ssid ? `Signal ${r.signal} %` : `${r.ip}, ${r.profile === "cover" ? "Rollladen-Modus" : "noch im Schalter-Modus"}`)), el("i", { class: "switch" })));
+  const draw = () => { rows.forEach((b, i) => b.setAttribute("aria-checked", String(sel.has(id(list[i]))))); go.textContent = `${sel.size} anlegen`; go.disabled = !sel.size; };
+  draw();
+  dialog("Alle anlegen", [el("p", {}, `Nur auswählen, was einen Rollladen steuert. ${home ? "Eine Lüftung oder Ähnliches bitte ausgeschaltet lassen. " : ""}Die gewählten werden auf Rollladen umgestellt${home ? " und wechseln zum Hotspot" : ""}.`), el("div", { class: "group" }, ...rows)],
+    [el("button", { type: "button", onclick: () => { list.forEach(r => sel.add(id(r))); draw(); } }, "Alle auswählen"), go]);
+}
 async function adopt(r) { // der Main-Pi antwortet erst, wenn der Shelly wirklich umgestellt ist
   toast("Wird auf Rollladen eingestellt …");
   const x = await api("POST", "setup/adopt", { ip: r.ip, name: r.name || "" });
@@ -853,7 +863,7 @@ function measureDialog(b) {
 function renderSetup() {
   $("#do-home").hidden = !S.blinds.length;
   const j = S.job;
-  if (awaiting && !j.running && j.kind === "onboard") {
+  if (awaiting && !j.running && ["onboard", "home-move"].includes(j.kind)) {
     awaiting = false;
     const b = S.blinds.find(x => x.id === j.blind);
     if (b && !dlg.open) whichWindow(b);
@@ -875,7 +885,7 @@ function renderSetup() {
   $("#rotate-text").textContent = S.screen.rotate ? `${S.screen.rotate}° gedreht` : "Nicht gedreht";
   if (kiosk && S.screen.rotate != null) window.webkit?.messageHandlers?.drehung?.postMessage(String(S.screen.rotate));
   $("#update-text").textContent = [`Version ${S.version}`, u.running ? `Version ${u.running} wird gerade eingespielt` : S.auto_update && u.check, u.last, S.repeater && "Gilt für beide Pis"].filter(Boolean).join(". ");
-  if (changed("results", [j.kind, j.results, S.blinds.map(b => b.ip)])) $("#results").replaceChildren(...(j.kind.startsWith("internet") ? [] : j.results).map(r => {
+  if (changed("results", [j.kind, j.results, S.blinds.map(b => b.ip)])) { const list = j.kind.startsWith("internet") ? [] : j.results, free = list.filter(r => r.ssid || !adopted(r) && ["switch", "cover"].includes(r.profile)); $("#results").replaceChildren(...(free.length > 1 && !j.running ? [el("button", { class: "primary", onclick: () => manyDialog(free) }, "Alle anlegen …")] : []), ...list.map(r => {
     if (r.ssid) return el("div", { class: "row" }, el("div", { class: "t" }, el("b", {}, r.ssid), el("span", {}, `Signal ${r.signal} %`)),
       el("div", { class: "acts" }, el("button", { class: "primary", onclick: () => {
         const go = async pw => { if (await api("POST", "setup/onboard", { ssid: r.ssid, password: pw })) { dlg.close(); awaiting = true; } };
@@ -883,11 +893,11 @@ function renderSetup() {
         const [f, i] = field("Passwort des Shelly-WLANs", { type: "password" });
         dialog(r.ssid, [f], [el("button", { type: "button", class: "primary", onclick: () => go(i.value) }, "Einrichten")]);
       } }, "Einrichten")));
-    const mine = S.blinds.find(b => b.ip === r.ip);
+    const mine = adopted(r);
     return el("div", { class: "row" }, el("div", { class: "t" }, el("b", {}, mine ? label(mine) : r.name || r.model || "Shelly"), el("span", {}, `${r.ip}, ${r.mac}`)),
       el("div", { class: "acts" }, mine ? el("button", { disabled: true }, "Angelegt") :
-        el("button", { class: "primary", onclick: () => r.profile === "cover" ? adopt(r) : confirmBox("Steuert er einen Rollladen?", `„${r.name || r.model || "Shelly"}“ (${r.ip}) wird jetzt auf Rollladen umgestellt. Erst danach kannst du ihn fahren. Steuert er etwas anderes, zum Beispiel eine Lüftung, bitte abbrechen.`, "Ja, umstellen", () => adopt(r)) }, "Anlegen")));
-  }));
+        el("button", { class: "primary", onclick: () => r.home ? confirmBox("Steuert er einen Rollladen?", `„${r.name || r.model || "Shelly"}“ (${r.ip}) wird auf Rollladen umgestellt und wechselt vom Heimnetz zum Hotspot. Steuert er etwas anderes, zum Beispiel eine Lüftung, bitte abbrechen.`, "Ja, übernehmen", async () => { if (await api("POST", "setup/home-move", { ip: r.ip, mac: r.mac, name: r.name || "" })) awaiting = true; }) : r.profile === "cover" ? adopt(r) : confirmBox("Steuert er einen Rollladen?", `„${r.name || r.model || "Shelly"}“ (${r.ip}) wird jetzt auf Rollladen umgestellt. Erst danach kannst du ihn fahren. Steuert er etwas anderes, zum Beispiel eine Lüftung, bitte abbrechen.`, "Ja, umstellen", () => adopt(r)) }, "Anlegen")));
+  })); }
   if (changed("manage", S.blinds.map(b => [b.id, b.name, b.ip, b.up, b.down, b.facing, b.sun, b.calibrated, b.online, b.profile, b.error]))) $("#manage").replaceChildren(...(S.blinds.length ? S.blinds.map(b =>
     choice(b.name, `${b.ip}, ${b.online === false || b.error ? status(b) : b.calibrated ? "eingemessen" : `hoch ${b.up} s, runter ${b.down} s`}${b.facing != null ? ", " + facingText(b.facing) : ""}`, () => editDialog(b))) : [el("p", { class: "item muted" }, "Noch keine angelegt.")]));
 }

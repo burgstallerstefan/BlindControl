@@ -33,7 +33,9 @@ Am Touchscreen oder im Browser unter `http://192.168.10.2` (im Heimnetz auch `ht
 **Rollläden → Hinzufügen**
 
 - *Neuer Shelly* findet Geräte im Auslieferungszustand und bindet sie in den Hotspot ein. Der Hotspot ist dabei kurz aus.
-- *Shelly ist schon im Netz* sucht alle verbundenen Geräte.
+- *Shelly ist schon im Netz* sucht alle Geräte am Hotspot.
+- *Im Heimnetz suchen* findet Shellys, die schon im eigenen WLAN hängen. Der Main-Pi sucht über den Router, ändert dabei nichts und holt nur die ausgewählten zum Hotspot. Vorher stellt er sie auf Rollladen um.
+- *Alle anlegen* übernimmt mehrere gefundene auf einmal.
 
 Danach geht es immer gleich weiter: **Kurz runter** tippen und schauen, welcher Rollladen sich bewegt, **Namen eingeben**, **Zeiten messen**. Beim Messen fährt der Rollladen einmal ganz hoch, runter und wieder hoch, und du tippst jeweils genau dann, wenn er am Anschlag steht.
 

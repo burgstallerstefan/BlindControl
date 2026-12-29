@@ -3,6 +3,7 @@ import asyncio
 import os
 import base64
 import hashlib
+import ipaddress
 import json
 import re
 import tempfile
@@ -182,6 +183,36 @@ async def wifi_scan(request):
     return ok()
 
 
+@routes.post("/api/setup/home-scan")
+async def home_scan(request):
+    m = request.app[MGR]
+    m.start_job("home", m.job_home_scan)
+    return ok()
+
+
+@routes.post("/api/setup/home-move")
+async def home_move(request):
+    m, d = request.app[MGR], await body(request)
+    ip, mac = str(ipaddress.IPv4Address(str(d.get("ip")))), str(d.get("mac") or "")
+    if not mac:
+        raise ValueError("Ungültige Daten")
+    others = m.job["results"] if m.job["kind"] in ("home", "home-move", "many") else ()
+    m.start_job("home-move", m.job_home_move, ip, mac, str(d.get("name") or ""), others)
+    return ok()
+
+
+@routes.post("/api/setup/many")
+async def many(request):
+    """Mehrere auf einmal. Es zaehlen nur Geraete aus der letzten Suche."""
+    m, ids = request.app[MGR], (await body(request)).get("ids")
+    found = m.job["results"] if m.job["kind"] in ("scan", "wifi", "onboard", "home", "home-move", "many") else []
+    items = [r for r in found if isinstance(ids, list) and (r.get("mac") or r.get("ssid")) in ids]
+    if not items:
+        raise ValueError("Bitte mindestens einen Shelly auswählen")
+    m.start_job("many", m.job_many, items, found)
+    return ok()
+
+
 @routes.post("/api/setup/onboard")
 async def onboard(request):
     m, d = request.app[MGR], await body(request)
@@ -189,7 +220,7 @@ async def onboard(request):
     if not ssid.lower().startswith("shelly") or len(ssid) > 32:
         raise ValueError("Das ist kein Shelly-WLAN")
     # Die uebrigen gefundenen Geraete bleiben in der Liste
-    others = m.job["results"] if m.job["kind"] in ("wifi", "onboard") else ()
+    others = m.job["results"] if m.job["kind"] in ("wifi", "onboard", "many") else ()
     m.start_job("onboard", m.job_onboard, ssid, str(d.get("password") or ""),
                 str(d.get("name") or ""), d.get("up"), d.get("down"), others)
     return ok()
@@ -216,9 +247,10 @@ async def password(request):
 async def test(request):
     m, d = request.app[MGR], await body(request)
     ip = m.s.check_ip(d["ip"])
-    if not any(b["ip"] == ip for b in m.store.blinds):  # koennte auch etwas anderes steuern, etwa eine Lueftung
+    b = next((b for b in m.store.blinds if b["ip"] == ip), None)
+    if not b:  # koennte auch etwas anderes steuern, etwa eine Lueftung
         raise ValueError("Bitte zuerst anlegen")
-    await m.shelly(ip).nudge("open" if d.get("dir") == "open" else "close")
+    await m.nudge(b["id"], "open" if d.get("dir") == "open" else "close")
     return ok()
 
 

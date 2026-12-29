@@ -20,6 +20,9 @@ class SimShelly:
         self.sta = None
         self.sta1 = {}
         self.reject = None  # Test: Geraet verbindet sich mit diesem Passwort nie
+        self.home = None    # Adresse im Heimnetz, solange er dort haengt oder zurueck kann
+        self.world = None
+        self.far = False    # Test: erreicht den Hotspot nie
         self.wifi = None    # SimWifi, sobald das Geraet am Hotspot haengt
 
     def tick(self):
@@ -60,6 +63,8 @@ class SimShelly:
         if method == "WiFi.SetConfig":
             self.sta = p["config"]["sta"]
             self.sta1 = p["config"].get("sta1", {})
+            if self.home:
+                self.moving = asyncio.create_task(self.move())
             return {"restart_required": False}
         if method == "WiFi.GetConfig":
             return {"sta": {k: v for k, v in (self.sta or {}).items() if k != "pass"}}
@@ -120,6 +125,26 @@ class SimShelly:
         await self.runner.setup()
         await web.TCPSite(self.runner, self.ip, self.port).start()
 
+    async def move(self):
+        """Wechselt zwischen Heimnetz und Hotspot wie das echte Geraet: zuerst sta, sonst sta1."""
+        await asyncio.sleep(0.2)
+        want = None
+        for n in (self.sta, self.sta1):
+            if n.get("enable") and n["ssid"] == "ShellyAP" and not self.far and n["pass"] == self.world.password:
+                want = n["ip"]
+            elif n.get("enable") and n["ssid"] == "Zuhause" and n["pass"] == "richtig1":
+                want = self.home
+            if want:
+                break
+        if want == self.ip:
+            return
+        await self.stop()
+        self.runner = None
+        await asyncio.sleep(1)
+        if want:
+            self.ip, self.wifi = want, self.world if want != self.home else None
+            await self.start()
+
     async def stop(self):
         if self.runner:
             await self.runner.cleanup()
@@ -129,6 +154,7 @@ class SimWifi:
     def __init__(self, new=()):
         self.new = {f"ShellyPlus2PM-{s.mac}": s for s in new}
         self.running = []
+        self.at_home = []
         self.password = "simulation"
         self.home = False
 
@@ -187,6 +213,12 @@ async def start_world():
         await d.start()
     wifi = SimWifi([SimShelly("", "485519A19938", "switch"), SimShelly("", "485519A1AABB", "switch")])
     wifi.running = devs
+    for i, name, profile in ((40, "Lüftung", "switch"), (41, "Kabinett", "switch"), (42, "Stiege", "cover")):
+        d = SimShelly(f"127.0.9.{i}", f"C0A3B3C4D5{i}", profile=profile, name=name)
+        d.home, d.world = d.ip, wifi
+        d.sta = {"ssid": "Zuhause", "pass": "richtig1", "enable": True, "ipv4mode": "dhcp"}
+        await d.start()
+        wifi.at_home.append(d)
     for d in devs:
         d.wifi = wifi
         d.sta = {"ssid": "ShellyAP", "pass": wifi.password, "enable": True, "ipv4mode": "static", "ip": d.ip}

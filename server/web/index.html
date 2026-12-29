@@ -14,7 +14,7 @@
 <nav aria-label="Bereiche">
   <button data-view="home" class="on"><svg><use href="#i-blind"/></svg><span>Rollläden</span></button>
   <button data-view="plans"><svg><use href="#i-clock"/></svg><span>Zeitpläne</span></button>
-  <button data-view="cal" hidden><svg><use href="#i-cal"/></svg><span>Kalender</span></button>
+  <button data-view="cal"><svg><use href="#i-cal"/></svg><span>Kalender</span></button>
   <button data-view="setup"><svg><use href="#i-gear"/></svg><span>Einstellungen</span></button>
 </nav>
 <div id="page">
@@ -54,8 +54,13 @@
     </section>
 
     <section id="cal" hidden>
-      <div class="head"><h1>Kalender</h1></div>
+      <div class="head"><h1>Kalender</h1><button id="cal-more">Abos</button></div>
       <div id="cal-list"></div>
+      <div id="cal-empty" hidden>
+        <h2>Noch kein Kalender</h2>
+        <p>Google, iCloud und andere Kalender abonnieren, nur zum Ansehen.</p>
+        <button class="primary" id="cal-first">Kalender abonnieren</button>
+      </div>
     </section>
 
     <section id="setup" hidden>

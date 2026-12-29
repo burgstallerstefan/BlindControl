@@ -13,6 +13,7 @@ class Settings:
         self.data_dir = env.get("BC_DATA", "/var/lib/blindcontrol")
         self.import_file = env.get("BC_IMPORT", "")
         self.sim = env.get("BC_SIM", "") == "1"
+        self.sim_home = ""
         self.repeater_ip = env.get("BC_REPEATER_IP", "")
         self.wifi_iface = env.get("BC_WIFI_IFACE", "funk0")
         self.internet_iface = env.get("BC_INTERNET_IFACE", "funk0")
@@ -29,6 +30,7 @@ class Settings:
         if self.sim:
             self.hotspot_ip = "127.0.8.1"
             nets = "127.0.8.0/24"
+            self.sim_home = "127.0.9.171"  # Adresse des Main-Pi im nachgestellten Heimnetz
             self.clock_trusted = True
             self.hotspot_password = "simulation"
         self.scan_nets = [ipaddress.ip_network(n.strip(), strict=False)

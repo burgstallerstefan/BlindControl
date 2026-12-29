@@ -1,6 +1,7 @@
 """Rolllaeden: Zustand, Fahrbefehle, Zeitplaene und Einrichtung."""
 import asyncio
 import io
+import ipaddress
 import json
 import math
 import os
@@ -16,7 +17,7 @@ import aiohttp
 
 from . import __version__
 from .config import STANDARD
-from .shelly import Shelly, ShellyError
+from .shelly import PROFILES, Shelly, ShellyError
 from . import cal
 from .backup import read_backup, restore_photos, write_backup
 from .mdns import Name
@@ -134,6 +135,7 @@ class Manager:
         self.cal_rev = int(time.time())    # zaehlt Aenderungen, die Anzeige holt die Termine dann neu
         self.cal_lock = asyncio.Lock()
         self.sched_task = None
+        self.move_wait = 90  # Sekunden fuer den Wechsel an den Hotspot
 
     async def start(self):
         self.session = aiohttp.ClientSession(connector=aiohttp.TCPConnector(limit=100, force_close=True))
@@ -262,7 +264,10 @@ class Manager:
         if r.profile == "cover" and not b.get("convert"):
             return
         sh = self.shelly(b["ip"])
-        r.profile = (await sh.info()).get("profile")
+        d = await sh.info()
+        if b["mac"] and d["mac"] != b["mac"]:  # nie ein fremdes Geraet umstellen oder fahren
+            raise ShellyError("Unter dieser IP antwortet ein anderer Shelly")
+        r.profile = d.get("profile")
         if r.profile != "cover" or b.get("convert"):
             b["convert"] = True  # bleibt gemerkt, falls die Umstellung unterbrochen wird
             self.store.save()
@@ -328,6 +333,10 @@ class Manager:
         if action not in ACTIONS:
             raise ValueError("Unbekannter Befehl")
         await self._command(self.get(bid), f"Cover.{action.capitalize()}")
+
+    async def nudge(self, bid, direction, seconds=1.5):
+        """Kurz fahren, um das Fenster zu erkennen. Der Shelly stoppt selbst."""
+        await self._command(self.get(bid), "Cover.Open" if direction == "open" else "Cover.Close", {"duration": seconds})
 
     async def measure(self, bid, direction):
         """Faehrt fuer die Zeitmessung bis zum Anschlag, unabhaengig von der bisherigen Fahrzeit."""
@@ -494,12 +503,14 @@ class Manager:
     async def invert(self, bid):
         b = self.get(bid)
         sh = self.shelly(b["ip"])
-        cfg = await sh.rpc("Cover.GetConfig", {"id": 0})
-        await sh.rpc("Cover.Stop", {"id": 0})
-        res = await sh.rpc("Cover.SetConfig", {"id": 0, "config": {
-            "invert_directions": not cfg.get("invert_directions", False)}})
-        if res.get("restart_required"):
-            await sh.rpc("Shelly.Reboot")
+        async with self.rt[bid].lock:
+            await self._ensure_cover(b, self.rt[bid])
+            cfg = await sh.rpc("Cover.GetConfig", {"id": 0})
+            await sh.rpc("Cover.Stop", {"id": 0})
+            res = await sh.rpc("Cover.SetConfig", {"id": 0, "config": {
+                "invert_directions": not cfg.get("invert_directions", False)}})
+            if res.get("restart_required"):
+                await sh.rpc("Shelly.Reboot")
         self.rt[bid].pos = b["pos"] = None
         self.store.save()
         self.notify()
@@ -672,11 +683,29 @@ class Manager:
             self.notify()
 
     def say(self, text):
-        self.job["text"] = text
+        self.job["text"] = self.job.get("step", "") + text
         self.notify()
+
+    async def need_repeater(self):
+        """Ohne Repeater findet keine Suche etwas. Das gleich sagen, statt "0 gefunden" zu melden."""
+        if not self.s.repeater_ip:
+            return
+        if cable_out():
+            raise RepeaterGone("Der Repeater ist nicht verbunden. Steckt das LAN-Kabel, und ist er eingeschaltet?")
+        try:
+            _, w = await asyncio.wait_for(asyncio.open_connection(self.s.repeater_ip, REPEATER_PORT), 4)
+            w.close()
+        except (OSError, asyncio.TimeoutError):
+            raise RepeaterGone("Der Repeater antwortet nicht. Ist er eingeschaltet, und steckt das LAN-Kabel?") from None
+
+    def no_radio(self):
+        """Zusatz, wenn nichts gefunden wurde, weil der Repeater gar keinen Hotspot hat."""
+        state = (self.repeater_info or {}).get("wlan")
+        return f" Der Hotspot am Repeater läuft nicht: {state}" if self.s.repeater_ip and state and state != "In Ordnung" else ""
 
     async def job_scan(self):
         self.say("Suche Shellys im Netz …")
+        await self.need_repeater()
         known = {b["ip"] for b in self.store.blinds}
         gate = asyncio.Semaphore(60)
 
@@ -695,14 +724,146 @@ class Manager:
         ips = [str(h) for n in self.s.scan_nets for h in n.hosts() if str(h) != self.s.hotspot_ip]
         await asyncio.gather(*(probe(ip) for ip in ips))
         n = len(self.job["results"])
-        self.say(f"{n} Shelly{'s' if n != 1 else ''} gefunden")
+        self.say(f"{n} Shelly{'s' if n != 1 else ''} gefunden" if n else
+                 "Keine Shellys gefunden." + (self.no_radio() or f" Haben sie Strom, und sind sie mit {self.s.hotspot_ssid} verbunden?"))
+
+    # Shellys, die im Heimnetz des Benutzers haengen. Dort sucht nur der Main-Pi: Ueber den Router erreicht er alle,
+    # egal wo sie montiert sind, und der Hotspot am Repeater bleibt dabei an.
+    def home_address(self):
+        ip = self.s.sim_home or own_address()[1]
+        if not ip or ip == self.s.lan_ip:
+            raise ValueError("Der Main-Pi ist nicht im Heimnetz. Bitte zuerst unter Einstellungen, Internet verbinden")
+        return ip
+
+    def home_session(self, ip):
+        """Mit der Adresse im Heimnetz als Absender geht nichts ueber das Kabel zum Repeater, auch bei gleichem Adressbereich."""
+        return aiohttp.ClientSession(connector=aiohttp.TCPConnector(limit=100, force_close=True, local_addr=(ip, 0)))
+
+    async def job_home_scan(self):
+        self.say("Suche Shellys im Heimnetz …")
+        me, gate, other = self.home_address(), asyncio.Semaphore(60), []
+        macs = {b["mac"] for b in self.store.blinds if b["mac"]}
+        async with self.home_session(me) as session:
+            async def probe(ip):
+                async with gate:
+                    try:
+                        d = await Shelly(session, ip).info(timeout=2.5)
+                    except ShellyError:
+                        return
+                if d.get("profile") not in PROFILES:  # kann keinen Rollladen steuern
+                    return other.append(ip)
+                self.job["results"].append({"ip": ip, "mac": d["mac"], "model": d.get("app", ""), "profile": d["profile"],
+                                            "name": d.get("name") or "", "known": d["mac"] in macs, "home": True})
+                self.job["results"].sort(key=lambda x: tuple(map(int, x["ip"].split("."))))
+                self.notify()
+            net = ipaddress.ip_network(me + "/24", strict=False)
+            await asyncio.gather(*(probe(str(h)) for h in net.hosts() if str(h) != me))
+        n = len(self.job["results"])
+        self.say((f"{n} Shelly{'s' if n != 1 else ''} im Heimnetz gefunden" if n else "Keine passenden Shellys im Heimnetz gefunden") +
+                 (f". {len(other)} weitere können keinen Rollladen steuern" if other else ""))
+
+    def home_wifi(self, cur):
+        """Zugang zum Heimnetz, wenn der Shelly im selben WLAN haengt wie der Main-Pi. Sonst None."""
+        try:
+            with open(self.store.internet_path, encoding="utf-8") as f:
+                d = json.load(f)
+            if not cur.get("ssid") or d["ssid"] != cur["ssid"]:
+                return None
+            keep = {k: cur[k] for k in ("ssid", "ipv4mode", "ip", "netmask", "gw", "nameserver") if cur.get(k)}
+            return {"ipv4mode": "dhcp"} | keep | {"pass": d["passwort"], "enable": True}
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    async def job_home_move(self, ip, mac, name, others=()):
+        """Holt einen Shelly aus dem Heimnetz an den Hotspot. Umgestellt wird zuerst, solange er noch sicher erreichbar ist."""
+        self.job["results"] = others = list(others)
+        me = self.home_address()
+        if ipaddress.ip_address(ip) not in ipaddress.ip_network(me + "/24", strict=False):
+            raise ValueError(f"{ip} liegt nicht im Heimnetz")
+        if not self.s.hotspot_password:
+            raise ValueError("Das Hotspot-Passwort ist nicht bekannt")
+        if any(b["mac"] == mac for b in self.store.blinds):
+            raise ValueError("Dieser Shelly ist schon angelegt")
+        self.say("Prüfe den Repeater …")
+        await self.need_repeater()
+        if self.no_radio():
+            raise RepeaterGone("Nichts geändert." + self.no_radio())
+        new_ip = await self._free_ip()
+        async with self.home_session(me) as session:
+            old = Shelly(session, ip)
+            if (await old.info())["mac"] != mac:
+                raise ShellyError("Unter dieser Adresse antwortet jetzt ein anderer Shelly. Bitte neu suchen")
+            back = self.home_wifi(await old.wifi())
+            self.say("Stelle auf Rollladen-Modus um …")
+            await old.make_cover(setup=True)
+            self.say(f"Schicke ihn zu {self.s.hotspot_ssid} …")
+            sta = {"ssid": self.s.hotspot_ssid, "pass": self.s.hotspot_password, "enable": True, "ipv4mode": "static", "ip": new_ip,
+                   "netmask": "255.255.255.0", "gw": self.s.hotspot_ip, "nameserver": self.s.hotspot_ip}
+            await old.change_wifi(sta, back or {"enable": False})
+            self.say("Warte, bis sich der Shelly am Hotspot anmeldet …")
+            sh = self.shelly(new_ip)
+            try:
+                d = await sh.wait_ready(self.move_wait)
+            except ShellyError:
+                raise ShellyError(await self._back_home(old, mac, back)) from None
+            if d["mac"] != mac:
+                raise ShellyError("Unter der neuen Adresse antwortet ein anderer Shelly")
+        if back:  # das Heimnetz wieder vergessen, sonst wechselt er spaeter von selbst zurueck
+            await sh.change_wifi(sta, {"enable": False})
+            await asyncio.sleep(2)
+            await sh.wait_ready(60, profile="cover")
+        self.job["blind"] = self.add(name, new_ip, None, None, mac)["id"]
+        self.job["results"] = [o for o in others if o.get("mac") != mac]
+        self.say("Fertig eingerichtet")
+
+    async def _back_home(self, old, mac, back):
+        text = f"Der Shelly erreicht {self.s.hotspot_ssid} nicht, vermutlich ist der Repeater zu weit weg."
+        if back:
+            self.say("Hole ihn ins Heimnetz zurück …")
+            try:
+                if (await old.wait_ready(self.move_wait))["mac"] == mac:
+                    await old.change_wifi(back, {"enable": False})
+                    return text + " Er ist wieder im Heimnetz und steht jetzt auf Rollladen-Modus"
+            except ShellyError:
+                pass
+        return text + " Bitte den Shelly zurücksetzen und über „Neuer Shelly“ einrichten"
+
+    async def job_many(self, items, found):
+        """Mehrere gefundene Shellys nacheinander anlegen. Einer, der nicht will, haelt die anderen nicht auf."""
+        self.job["results"], failed, done = list(found), [], 0
+        for n, it in enumerate(items, 1):
+            self.job["step"] = f"{n} von {len(items)}: "
+            name = it.get("name") or ""
+            try:
+                if it.get("ssid"):
+                    if it.get("secured"):
+                        raise ValueError("hat ein eigenes Passwort, bitte einzeln einrichten")
+                    await self.job_onboard(it["ssid"], "", name, None, None, self.job["results"])
+                elif it.get("home"):
+                    await self.job_home_move(it["ip"], it["mac"], name, self.job["results"])
+                else:
+                    self.say("Stelle auf Rollladen-Modus um …")
+                    await self.adopt(name, it["ip"])
+                done += 1
+            except RepeaterGone as e:  # dann klappt es bei den uebrigen auch nicht
+                failed.append(str(e))
+                break
+            except (ShellyError, WifiError, ValueError) as e:
+                failed.append(f"{name or it.get('ssid') or it['ip']}: {e}")
+        self.job.pop("blind", None)
+        self.job["step"] = ""
+        text = f"{done} von {len(items)} angelegt."
+        if failed:
+            raise ValueError(f"{text} {'. '.join(failed)}")
+        self.say(text + " Jetzt unten bei jedem Namen, Himmelsrichtung und Fahrzeiten einstellen")
 
     async def job_wifi_scan(self):
         self.say("Suche neue Shellys (WLAN der vorhandenen ist kurz unterbrochen) …")
+        await self.need_repeater()
         self.job["results"] = await self.wifi.scan()
         n = len(self.job["results"])
         self.say(f"{n} neue{'r' if n == 1 else ''} Shelly{'s' if n != 1 else ''} gefunden" if n else
-                 "Keine neuen Shellys gefunden. Ist das Gerät im Auslieferungszustand und in Reichweite?")
+                 "Keine neuen Shellys gefunden." + (self.no_radio() or " Ist das Gerät im Auslieferungszustand und in Reichweite?"))
 
     async def _free_ip(self):
         """Freie feste Adresse .21 bis .199: nicht angelegt und nicht benutzt.
@@ -745,7 +906,7 @@ class Manager:
         if found.get("mac") and d["mac"] != found["mac"]:
             raise ShellyError("Unter der neuen Adresse antwortet ein anderer Shelly")
         self.say("Stelle auf Rollladen-Modus um …")
-        await sh.make_cover(clean_time(up), clean_time(down))
+        await sh.make_cover(clean_time(up), clean_time(down), setup=True)
         self.job["blind"] = self.add(name, ip, up, down, d["mac"])["id"]
         self.job["results"] = [o for o in others if o["ssid"] != ssid]
         self.say("Fertig eingerichtet")
@@ -833,7 +994,9 @@ class Manager:
         b = self.get(bid)
         sh = self.shelly(b["ip"])
         self.say(f"„{label(b)}“ fährt zum Einmessen auf und zu …")
-        await sh.rpc("Cover.Calibrate", {"id": 0})
+        async with self.rt[bid].lock:
+            await self._ensure_cover(b, self.rt[bid])
+            await sh.rpc("Cover.Calibrate", {"id": 0})
         end = time.monotonic() + 400
         await asyncio.sleep(3)
         while time.monotonic() < end:

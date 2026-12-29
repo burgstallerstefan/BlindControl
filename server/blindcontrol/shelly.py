@@ -4,6 +4,9 @@ import asyncio
 import aiohttp
 
 
+PROFILES = ("switch", "cover")  # nur diese Geraete haben zwei Ausgaenge, die sich gegenseitig sperren koennen
+
+
 class ShellyError(Exception):
     pass
 
@@ -51,7 +54,7 @@ class Shelly:
     async def make_cover(self, up=None, down=None, setup=False):
         """Stellt auf das Rollladen-Profil um. Danach verriegelt und stoppt das Geraet selbst."""
         d = await self.info()
-        if "profile" not in d:
+        if d.get("profile") not in PROFILES:
             raise ShellyError(f"{d.get('app', 'Dieses Gerät')} unterstützt keinen Rollladen-Modus")
         if d["profile"] != "cover":
             for ch in (0, 1):
@@ -73,9 +76,12 @@ class Shelly:
             "maxtime_open": round(min(up * 1.1, 300), 1),
             "maxtime_close": round(min(down * 1.1, 300), 1)}})
 
+    async def wifi(self):
+        return (await self.rpc("WiFi.GetConfig")).get("sta") or {}
+
     async def set_wifi(self, password, fallback=None):
         """Neues WLAN-Passwort; mit fallback bleibt das alte als zweites WLAN hinterlegt."""
-        cur = (await self.rpc("WiFi.GetConfig")).get("sta") or {}
+        cur = await self.wifi()
         if not cur.get("ssid"):
             raise ShellyError("WLAN-Einstellungen nicht lesbar")
         base = {k: cur[k] for k in ("ssid", "ipv4mode", "ip", "netmask", "gw", "nameserver") if k in cur}
@@ -83,7 +89,10 @@ class Shelly:
         second = base | {"pass": fallback} if fallback else {"enable": False}
         await self.rpc("WiFi.SetConfig", {"config": {"sta": base | {"pass": password}, "sta1": second}}, timeout=10)
 
-    async def nudge(self, direction, seconds=1.5):
-        """Kurz fahren, um das Geraet zu erkennen. Der Shelly stoppt selbst."""
-        await self.make_cover()
-        await self.rpc("Cover.Open" if direction == "open" else "Cover.Close", {"id": 0, "duration": seconds})
+    async def change_wifi(self, sta, second):
+        """Wechselt das WLAN. Die Antwort kann dabei schon verloren gehen, das ist kein Fehler."""
+        try:
+            await self.rpc("WiFi.SetConfig", {"config": {"sta": sta, "sta1": second}}, timeout=10)
+        except ShellyError as e:
+            if str(e) != "Shelly nicht erreichbar":
+                raise

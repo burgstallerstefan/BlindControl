@@ -221,18 +221,33 @@ const JPG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwY
     let posts = 0; const count = r => { if (r.method() === "POST") posts++; }; touch.on("request", count);
     await touch.mouse.click(790, 64); await touch.waitForSelector("#lock", { state: "hidden" }); await touch.waitForTimeout(400); touch.off("request", count); eq(posts, 0, "Befehle beim Aufwecken");
   });
+  await story("Im Heimnetz suchen: einzeln uebernehmen, dann mehrere, die Lueftung bleibt", async () => {
+    const before = (await state()).blinds.length;
+    await nav(phone, "setup"); await phone.click("#do-add"); await phone.click("#dlg >> text=Im Heimnetz suchen"); await jobDone(); await phone.waitForSelector("#job-text >> text=3 Shellys im Heimnetz gefunden");
+    const row = n => phone.locator("#results .row", { hasText: n });
+    await row("Kabinett").locator("button").click(); await phone.waitForSelector("#dlg >> text=zum Beispiel eine Lüftung"); if (OUT) await phone.screenshot({ path: OUT + "/heimnetz-frage.png" });
+    await phone.click("#dlg button >> text=Abbrechen"); eq((await state()).blinds.length, before, "Abbrechen aendert nichts");
+    await row("Kabinett").locator("button").click(); await phone.locator("#dlg .primary").click(); await phone.waitForSelector("#dlg >> text=Welches Fenster ist das?", { timeout: 30000 });
+    await phone.locator("#dlg input").first().fill("Kabinett"); await phone.click("#dlg >> text=Zeiten später"); const k = await until(() => blind("Kabinett"), "Kabinett"); eq(k.ip.startsWith("127.0.8."), true, "am Hotspot");
+    await phone.click("#results >> text=Alle anlegen"); await phone.waitForSelector("#dlg >> text=Lüftung"); eq(await phone.locator("#dlg [aria-checked=true]").count(), 0, "nichts vorausgewaehlt"); eq(await phone.locator("#dlg .primary").isDisabled(), true, "Knopf gesperrt");
+    await phone.locator("#dlg .item", { hasText: "Stiege" }).click(); await phone.waitForSelector("#dlg .primary >> text=1 anlegen"); await phone.waitForTimeout(400); if (OUT) await phone.screenshot({ path: OUT + "/alle-anlegen.png" });
+    await phone.locator("#dlg .primary").click(); await until(() => blind("Stiege"), "Stiege", 30000); await jobDone(); await phone.waitForSelector("#job-text >> text=1 von 1 angelegt");
+    eq(await phone.locator("#results .row").count(), 1, "nur die Lueftung bleibt uebrig"); await row("Lüftung").waitFor(); eq(!!(await blind("Lüftung")), false, "Lueftung nicht angelegt");
+    for (const n of ["Kabinett", "Stiege"]) await call("DELETE", "blinds/" + (await blind(n)).id);
+  });
   await story("Kalender abonnieren, ansehen, am Sperrbildschirm, entfernen", async () => {
     const pad = n => String(n).padStart(2, "0"), now = (await state()).clock.date, plus = d => { const t = new Date(now + "T12:00Z"); t.setUTCDate(t.getUTCDate() + d); return t.toISOString().slice(0, 10).replace(/-/g, ""); };
     const ev = (...l) => `BEGIN:VEVENT\r\n${l.join("\r\n")}\r\nEND:VEVENT\r\n`, file = name => `BEGIN:VCALENDAR\r\nX-WR-CALNAME:${name}\r\n` + ev(`DTSTART:${plus(1)}T083000`, `DTEND:${plus(1)}T093000`, "SUMMARY:Zahnarzt 🦷") + ev(`DTSTART;VALUE=DATE:${plus(2)}`, `DTEND;VALUE=DATE:${plus(6)}`, "SUMMARY:Urlaub am Meer mit der ganzen Familie und den Großeltern")
       + ev(`DTSTART:${plus(-20)}T190000`, `DTEND:${plus(-20)}T203000`, "RRULE:FREQ=DAILY", "SUMMARY:<b>Yoga</b>") + "END:VCALENDAR\r\n";
     const srv = require("http").createServer((q, r) => { r.writeHead(q.url.startsWith("/k") ? 200 : 404); r.end(file(q.url.includes("2") ? "Arbeit" : "Familie")); }); await new Promise(r => srv.listen(8097, "127.0.0.1", r));
     try {
-      eq(await phone.locator("nav [data-view=cal]").isVisible(), false, "ohne Abo kein Kalender");
-      await nav(phone, "setup"); await phone.click("#do-cal"); await phone.click("#dlg >> text=Abonnieren");
+      await nav(phone, "setup"); await phone.click("#do-cal"); await phone.waitForSelector("#dlg >> text=Nur zum Ansehen"); await phone.click("#dlg >> text=Abbrechen");
+      await nav(touch, "cal"); await touch.waitForSelector("#cal-empty:visible"); await touch.screenshot({ path: OUT + "/kalender-leer.png" }); await touch.click("#cal-first"); await touch.waitForSelector("#dlg >> text=Privatadresse"); await touch.click("#dlg >> text=Abbrechen");
+      await nav(phone, "cal"); await phone.click("#cal-first");
       await phone.locator("#dlg input").first().fill("http://127.0.0.1:8097/falsch"); await phone.locator("#dlg .primary").click(); await phone.waitForSelector("#toast.show >> text=gibt es keinen Kalender");
       await phone.locator("#dlg input").first().fill("http://127.0.0.1:8097/k1"); await phone.locator("#dlg .primary").click(); await phone.waitForSelector("#toast.show >> text=Familie"); await phone.waitForSelector("#dlg", { state: "hidden" });
       await nav(phone, "cal"); await phone.waitForSelector("#cal >> text=Zahnarzt 🦷"); await phone.waitForSelector("#cal >> text=08:30 – 09:30"); await phone.waitForSelector("#cal >> text=Morgen,"); await phone.locator("#cal b", { hasText: "<b>Yoga</b>" }).first().waitFor();
-      eq(await phone.locator("#cal button, #cal input").count(), 0, "nur Anzeige"); await phone.screenshot({ path: OUT + "/kalender-handy.png" });
+      eq(await phone.locator("#cal-list button, #cal input").count(), 0, "nur Anzeige"); await phone.screenshot({ path: OUT + "/kalender-handy.png" });
       await call("POST", "calendars", { url: "http://127.0.0.1:8097/k2" }); await nav(touch, "cal"); await touch.waitForSelector("#cal .dot.c1:visible"); await touch.waitForTimeout(200); await touch.screenshot({ path: OUT + "/kalender.png" });
       eq(await touch.locator("#cal b", { hasText: "🦷" }).count(), 0, "Smileys am Pi");
       // Sperrbildschirm: Foto, Uhr, Kalender im Wechsel
@@ -243,7 +258,7 @@ const JPG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwY
       await touch.evaluate(() => lockOff()); await call("PUT", "screen", { mode: "calendar" }); await until(() => touch.evaluate(() => S.screen.mode === "calendar"), "Nur Kalender");
       eq(await touch.evaluate(() => { lockOn(); const a = turn; nextSlide(); const b = turn; lockOff(); return [a, b]; }), ["cal", "cal"], "nur Kalender"); await call("PUT", "screen", { mode: "both" });
       for (let i = 0; i < 2; i++) { await nav(phone, "setup"); await phone.click("#do-cal"); await phone.locator("#dlg >> text=Entfernen").first().click(); await phone.locator("#dlg .primary").click(); await until(() => phone.evaluate(i => S.calendar.list.length === 1 - i, i), "entfernt"); }
-      await phone.waitForSelector("nav [data-view=cal]", { state: "hidden" }); await touch.waitForSelector("#home:visible");
+      await nav(touch, "cal"); await touch.waitForSelector("#cal-empty:visible");
       eq(await touch.evaluate(() => { S.sun.sky = "day"; lockOn(); const o = []; for (let i = 0; i < 4; i++) { o.push(turn); nextSlide(); } lockOff(); return o; }), ["photo", "clock", "photo", "clock"], "ohne Kalender wie bisher");
     } finally { srv.close(); }
   });

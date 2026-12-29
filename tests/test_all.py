@@ -4,6 +4,7 @@ import json
 import os
 import time
 from datetime import datetime
+from types import SimpleNamespace
 
 import pytest
 from aiohttp import web
@@ -28,7 +29,7 @@ async def world(tmp_path):
     await c.start_server()
     yield m, c, {d.ip: d for d in wifi.running}
     await c.close()
-    for d in wifi.running:
+    for d in {*wifi.running, *wifi.at_home}:
         await d.stop()
 
 
@@ -91,6 +92,34 @@ async def test_found_device_is_left_alone_until_used(world):
     assert d.profile == "cover" and d.outputs == [False, False] and d.cfg["in_mode"] == "dual"
     assert (await c.post("/api/setup/test", json={"ip": d.ip, "dir": "open"})).status == 200
     assert d.state == "opening"
+
+
+async def test_search_says_when_repeater_is_missing(world, monkeypatch):
+    """Ohne Repeater heisst es nicht "0 gefunden"."""
+    from blindcontrol import manager
+    m, c, _ = world
+    for out, ip in ((True, "127.0.0.1"), (False, "127.0.0.9")):  # Kabel ab, oder Kabel steckt und niemand antwortet
+        m.s.repeater_ip = ip
+        monkeypatch.setattr(manager, "cable_out", lambda: out)
+        for url in ("setup/scan", "setup/wifi-scan"):
+            t = time.monotonic()
+            assert (await c.post("/api/" + url, json={})).status == 200
+            await until(lambda: not m.job["running"], 10)
+            assert "Repeater" in m.job["error"] and "LAN-Kabel" in m.job["error"] and time.monotonic() - t < 6
+    # Repeater da, sein Hotspot nicht
+    server = await asyncio.start_server(lambda r, w: w.close(), "127.0.0.9", manager.REPEATER_PORT)
+    m.repeater_info = {"wlan": "Der WLAN-Chip fehlt"}
+    monkeypatch.setattr(m, "shelly", lambda ip: SimpleNamespace(info=lambda timeout: gone()))
+
+    async def gone():
+        raise ShellyError("weg")
+    await job(m, c, "setup/scan")
+    assert m.job["text"] == "Keine Shellys gefunden. Der Hotspot am Repeater läuft nicht: Der WLAN-Chip fehlt"
+    m.repeater_info = {"wlan": "In Ordnung"}
+    await job(m, c, "setup/scan")
+    assert "ShellyAP verbunden" in m.job["text"]
+    server.close()
+    m.s.repeater_ip = ""
 
 
 async def test_not_adopted_if_conversion_fails(world):
@@ -451,7 +480,7 @@ async def test_installer_rescues_old_list(tmp_path):
         assert [(b["name"], b["ip"], b["up"], b["down"]) for b in m.store.blinds] == [("Küche", "127.0.8.2", 21, 19)]
     finally:
         await m.stop()
-        for d in wifi.running:
+        for d in {*wifi.running, *wifi.at_home}:
             await d.stop()
     imp.unlink()
     content["blinds"] = [{"ip": "127.0.8.3"}]  # Backup mit Rolllaeden hat Vorrang
@@ -899,7 +928,7 @@ async def test_restore_from_installer(tmp_path):
         assert [(b["name"], b["up"]) for b in m.store.blinds] == [("Alt", 7)] and not (tmp_path / "restore.zip").exists()
         await m.stop()
     finally:
-        for d in wifi.running:
+        for d in {*wifi.running, *wifi.at_home}:
             await d.stop()
 
 
@@ -1923,3 +1952,195 @@ async def test_calendar_backup(world, calserver, tmp_path):
         b.writestr("einstellungen.json", json.dumps(d))
     await m.restore(old)
     assert len(m.calendars) == 1
+
+
+# ---------- Shellys aus dem Heimnetz holen ----------
+HOME = {"ssid": "Zuhause", "pass": "richtig1"}
+
+
+async def home_found(m, c):
+    await job(m, c, "setup/home-scan")
+    return {r["name"]: r for r in m.job["results"]}
+
+
+async def test_home_scan_changes_nothing(world):
+    m, c, _ = world
+    found = await home_found(m, c)
+    assert list(found) == ["Lüftung", "Kabinett", "Stiege"] and m.job["text"] == "3 Shellys im Heimnetz gefunden"
+    for d in m.wifi.at_home:
+        assert {x[0] for x in d.calls} == {"Shelly.GetDeviceInfo"} and d.ip == d.home
+
+
+async def test_home_move(world):
+    m, c, dev = world
+    m.store.save_internet("Zuhause", "richtig1")
+    r = (await home_found(m, c))["Kabinett"]
+    d = next(x for x in m.wifi.at_home if x.name == "Kabinett")
+    d.outputs[0] = True
+    await job(m, c, "setup/home-move", {"ip": r["ip"], "mac": r["mac"], "name": r["name"]})
+    assert not m.job["error"], m.job
+    b = m.store.blinds[0]
+    assert b["ip"] == d.ip == "127.0.8.21" and b["mac"] == d.mac and b["name"] == "Kabinett" and m.job["blind"] == b["id"]
+    # umgestellt, solange er noch im Heimnetz war, und das Heimnetz danach vergessen
+    names = [x[0] for x in d.calls]
+    assert d.profile == "cover" and d.outputs == [False, False] and names.index("Shelly.SetProfile") < names.index("WiFi.SetConfig")
+    assert d.sta["ssid"] == "ShellyAP" and d.sta1 == {"enable": False}
+    assert [x["name"] for x in m.job["results"]] == ["Lüftung", "Stiege"]
+    others = [x for x in m.wifi.at_home if x is not d]
+    assert all({x[0] for x in o.calls} == {"Shelly.GetDeviceInfo"} for o in others)  # die Lueftung bleibt unberuehrt
+    await until(lambda: m.rt[b["id"]].online)
+    assert (await c.post(f"/api/blinds/{b['id']}/open", json={})).status == 200
+
+
+async def test_home_move_falls_back(world):
+    """Hotspot zu weit weg: zurueck ins Heimnetz, nichts angelegt."""
+    m, c, _ = world
+    m.move_wait = 4
+    m.store.save_internet("Zuhause", "richtig1")
+    r = (await home_found(m, c))["Kabinett"]
+    d = next(x for x in m.wifi.at_home if x.name == "Kabinett")
+    d.far = True
+    await job(m, c, "setup/home-move", {"ip": r["ip"], "mac": r["mac"], "name": ""})
+    assert "wieder im Heimnetz" in m.job["error"] and m.store.blinds == []
+    await until(lambda: d.sta["ssid"] == "Zuhause" and not d.sta1["enable"])
+    assert d.ip == d.home
+    # Heimnetz-Passwort unbekannt: klare Anleitung
+    m.store.forget_internet()
+    await job(m, c, "setup/home-move", {"ip": r["ip"], "mac": r["mac"], "name": ""})
+    assert "zurücksetzen" in m.job["error"]
+
+
+async def test_home_move_refuses(world, monkeypatch):
+    from blindcontrol import manager
+    m, c, _ = world
+    found = await home_found(m, c)
+    r, d = found["Kabinett"], next(x for x in m.wifi.at_home if x.name == "Kabinett")
+
+    async def fails(text, **over):
+        await job(m, c, "setup/home-move", {"ip": r["ip"], "mac": r["mac"], "name": ""} | over)
+        assert text in m.job["error"], m.job["error"]
+        assert d.profile == "switch" and d.sta["ssid"] == "Zuhause"
+    await fails("anderer Shelly", mac=found["Lüftung"]["mac"])
+    await fails("nicht im Heimnetz", ip="127.0.8.2")
+    m.s.repeater_ip = "127.0.0.9"
+    monkeypatch.setattr(manager, "cable_out", lambda: True)
+    await fails("Repeater ist nicht verbunden")  # vorher geprueft, nichts angefasst
+    m.s.repeater_ip = ""
+    m.s.sim_home = ""
+    monkeypatch.setattr(manager, "own_address", lambda: ("x.local", ""))
+    await job(m, c, "setup/home-scan")
+    assert "nicht im Heimnetz" in m.job["error"]
+    assert (await c.post("/api/setup/home-move", json={"ip": "x", "mac": "y"})).status == 400
+
+
+async def test_add_many(world):
+    m, c, dev = world
+    m.store.save_internet("Zuhause", "richtig1")
+    # am Hotspot: einer laesst sich nicht umstellen, die anderen schon
+    await job(m, c, "setup/scan")
+    ids = [r["mac"] for r in m.job["results"]]
+    d, real = dev["127.0.8.6"], dev["127.0.8.6"].rpc
+    d.rpc = lambda method, p: (_ for _ in ()).throw(ValueError("geht nicht")) if method == "Shelly.SetProfile" else real(method, p)
+    await job(m, c, "setup/many", {"ids": ids})
+    assert m.job["error"].startswith(f"{len(ids) - 1} von {len(ids)} angelegt.") and "geht nicht" in m.job["error"] and len(m.store.blinds) == len(ids) - 1
+    d.rpc = real
+    # im Heimnetz: nur die gewaehlten
+    found = await home_found(m, c)
+    await job(m, c, "setup/many", {"ids": [found["Kabinett"]["mac"], found["Stiege"]["mac"], "unbekannt"]})
+    assert not m.job["error"] and m.job["text"].startswith("2 von 2 angelegt")
+    fan = next(x for x in m.wifi.at_home if x.name == "Lüftung")
+    assert fan.profile == "switch" and fan.ip == fan.home and [r["name"] for r in m.job["results"]] == ["Lüftung"]
+    # frisch ausgepackte
+    await job(m, c, "setup/wifi-scan")
+    n = len(m.store.blinds)
+    await job(m, c, "setup/many", {"ids": [r["ssid"] for r in m.job["results"]]})
+    assert not m.job["error"], m.job
+    assert len(m.store.blinds) == n + 2 and all(b["mac"] for b in m.store.blinds) and len({b["ip"] for b in m.store.blinds}) == n + 2
+    assert (await c.post("/api/setup/many", json={"ids": []})).status == 400
+
+
+# ---------- Sicherheit ----------
+async def test_foreign_device_is_never_touched(world):
+    """Antwortet unter der Adresse ein anderer Shelly (etwa eine Lueftung), wird er weder umgestellt noch gefahren."""
+    m, c, dev = world
+    d = dev["127.0.8.6"]  # Schalter-Modus
+    b = m.add("A", d.ip, 20, 20, "00AA00AA00AA")
+    await until(lambda: m.rt[b["id"]].online is False)
+    d.outputs[0] = True
+    for url, data in [(f"/api/blinds/{b['id']}/{p}", x) for p, x in MOVES] + [
+            ("/api/setup/test", {"ip": d.ip, "dir": "open"}), (f"/api/blinds/{b['id']}/invert", {})]:
+        assert (await c.post(url, json=data)).status >= 400, url
+    for url in ("/api/all/open", "/api/setup/home"):
+        assert (await (await c.post(url, json={})).json())["failed"]
+    await job(m, c, f"blinds/{b['id']}/calibrate")
+    assert m.job["error"]
+    assert d.profile == "switch" and d.outputs == [True, False] and {x[0] for x in d.calls} == {"Shelly.GetDeviceInfo"}
+
+
+@pytest.mark.parametrize("seed", range(3))
+async def test_random_commands_at_once(world, seed):
+    """Mehrere Bediener, Werksresets, Aussetzer: Nie faehrt ein Motor ausserhalb des Rollladen-Modus, nie sind beide Richtungen an."""
+    import random
+    m, c, dev = world
+    rnd, bad = random.Random(seed), []
+    m.store.blinds.clear()
+    blinds = [m.add(f"T{i}", d.ip, 20, 20) for i, d in enumerate(dev.values())]
+    await until(lambda: all(m.rt[b["id"]].profile == "cover" and "convert" not in b for b in blinds))
+
+    def watch(d):
+        real_rpc, real_run = d.rpc, d.run
+
+        def rpc(method, p):
+            if method == "Switch.Set" and p["on"]:
+                bad.append((d.ip, method))
+            if method == "Shelly.SetProfile" and rnd.random() < .2:
+                raise ValueError("geht gerade nicht")
+            out = real_rpc(method, p)
+            if all(d.outputs):
+                bad.append((d.ip, "beide an"))
+            return out
+
+        def run(state, secs):
+            if d.profile != "cover" or any(d.outputs):
+                bad.append((d.ip, state, d.profile))
+            real_run(state, secs)
+        d.rpc, d.run = rpc, run
+    for d in dev.values():
+        watch(d)
+
+    async def user():
+        for _ in range(25):
+            b = rnd.choice(blinds)
+            url, data = rnd.choice([(f"/api/blinds/{b['id']}/{p}", x) for p, x in MOVES] + [
+                (f"/api/blinds/{b['id']}/position", {"pos": rnd.randrange(101)}), (f"/api/blinds/{b['id']}/stop", {}),
+                (f"/api/blinds/{b['id']}/invert", {}), ("/api/all/open", {}), ("/api/all/close", {}), ("/api/all/stop", {}),
+                ("/api/setup/home", {}), ("/api/setup/test", {"ip": b["ip"], "dir": rnd.choice(["open", "close"])})])
+            assert (await c.post(url, json=data)).status in (200, 400, 409, 502), url  # 502: Shelly gerade nicht erreichbar
+            await asyncio.sleep(rnd.random() * .15)
+
+    async def trouble():
+        import time
+        for _ in range(8):
+            await asyncio.sleep(rnd.random() * .8)
+            d = rnd.choice(list(dev.values()))
+            if rnd.random() < .6 and d.profile == "cover" and time.monotonic() > d.offline_until + 1:  # nicht mitten in der Umstellung
+                d.profile, d.state = "switch", "stopped"
+                d.outputs[:] = rnd.choice([[True, False], [False, True], [False, False]])
+            else:
+                d.offline_until = time.monotonic() + 1
+    await asyncio.wait_for(asyncio.gather(*(user() for _ in range(5)), trouble()), 90)
+    assert not bad
+    await c.post("/api/all/stop", json={})
+    # danach ist jeder wieder im Rollladen-Modus und bedienbar
+    await until(lambda: all(d.profile == "cover" for d in dev.values()) and all(m.rt[b["id"]].online and "convert" not in b for b in blinds), 40)
+    assert (await (await c.post("/api/all/close", json={})).json())["failed"] == [] and not bad
+
+
+async def test_scans_never_change_anything(world):
+    """Jede Suche liest nur."""
+    m, c, dev = world
+    for d in [*dev.values(), *m.wifi.at_home]:
+        d.calls.clear()
+    for p in ("setup/scan", "setup/home-scan", "setup/wifi-scan"):
+        await job(m, c, p)
+    assert {x[0] for d in [*dev.values(), *m.wifi.at_home, *m.wifi.new.values()] for x in d.calls} <= {"Shelly.GetDeviceInfo"}
