@@ -40,10 +40,14 @@ jobs:
       version: ${{ steps.v.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - id: v
-        # Verspaetete Laeufe aelterer Staende veroeffentlichen nichts mehr
+        # Verspaetete Laeufe aelterer Staende veroeffentlichen nichts mehr. Neuere Commits mit [skip ci] haben keinen
+        # eigenen Lauf und zaehlen deshalb nicht.
         run: |
-          if [ "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA" ]; then
+          git fetch -q origin main
+          if ! git log --format=%s "$GITHUB_SHA..FETCH_HEAD" | grep -qvF "[skip ci]"; then
             echo "version=2.0.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
           fi
       - if: steps.v.outputs.version
