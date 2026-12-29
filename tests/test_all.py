@@ -1467,7 +1467,7 @@ def test_hotspot_one_auth(tmp_path, monkeypatch, works):
                 a, net["on"] = "OK\n", c[0] == "SELECT_NETWORK" and works
             srv.sendto(a.encode(), who)
     threading.Thread(target=serve, daemon=True).start()
-    os.makedirs("/run/blindcontrol", exist_ok=True)
+    monkeypatch.setattr(u, "REPLY", str(tmp_path))
     monkeypatch.setattr(u, "SUPPLICANT", str(tmp_path / "funk0"))
     monkeypatch.setattr(u.time, "sleep", lambda s: None)
     monkeypatch.setattr(u, "nmcli", lambda *a, **k: up.append(a) or (0, "blindcontrol-hotspot\n", ""))
@@ -1485,7 +1485,7 @@ def test_hotspot_one_auth(tmp_path, monkeypatch, works):
     assert seen.count("DISABLE_NETWORK") == n
     monkeypatch.setattr(u, "SUPPLICANT", str(tmp_path / "weg"))
     u.keep_hotspot()                                   # Dienst fehlt: kein Absturz
-    assert u.wlan[0] == "In Ordnung" and not [f for f in os.listdir("/run/blindcontrol") if f.startswith("wlan-")]
+    assert u.wlan[0] == "In Ordnung" and not [f for f in os.listdir(tmp_path) if f.startswith("wlan-")]
 
 
 def test_firmware_message(monkeypatch):

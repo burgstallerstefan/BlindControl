@@ -22,6 +22,7 @@ HOTSPOT, SETUP = "blindcontrol-hotspot", "blindcontrol-setup"
 STATE = "/var/lib/blindcontrol/hotspot.json"
 PORT = 8011
 SUPPLICANT = "/run/wpa_supplicant/" + RADIO
+REPLY = "/run/blindcontrol"  # nicht /tmp: Das ist fuer diesen Dienst ein eigenes, der WLAN-Dienst saehe es nicht
 lock = threading.RLock()
 last_command = [-1000.0]
 version, wlan, answer = [""], [""], [{}]
@@ -38,7 +39,7 @@ def nmcli(*args, timeout=60):
 
 def supplicant(*commands):
     """Befehle an den WLAN-Dienst, eine Antwort je Befehl."""
-    own = f"/run/blindcontrol/wlan-{os.getpid()}-{threading.get_ident()}"
+    own = f"{REPLY}/wlan-{os.getpid()}-{threading.get_ident()}"
     if os.path.exists(own):
         os.remove(own)
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as c:
