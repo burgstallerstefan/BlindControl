@@ -27,14 +27,17 @@ function toast(t) {
   $("#toast").textContent = t; $("#toast").classList.add("show");
   clearTimeout(toastT); toastT = setTimeout(() => $("#toast").classList.remove("show"), 4500);
 }
+// Wer schon als nicht erreichbar gemeldet ist, braucht nicht bei jedem Befehl noch einen Hinweis
+const gone = f => S?.blinds.some(b => b.online === false && f(b));
 async function api(method, path, data) {
   let r, d;
   try {
     r = await fetch("/api/" + path, { method, headers: { "Content-Type": "application/json" }, body: data === undefined ? undefined : JSON.stringify(data) });
     d = await r.json();
   } catch { toast("Main-Pi nicht erreichbar"); return null; }
-  if (!r.ok) { toast(d.error || "Fehler"); return null; }
-  if (d.failed && d.failed.length) toast("Nicht erreicht: " + d.failed.join(", "));
+  if (!r.ok) { if (!/^blinds\/[^/]+\/(open|close|stop|position)$/.test(path) || !gone(b => path.startsWith(`blinds/${b.id}/`))) toast(d.error || "Fehler"); return null; }
+  const fresh = (d.failed || []).filter(t => !gone(b => t.startsWith(label(b) + ": ")));
+  if (fresh.length) toast("Nicht erreicht: " + fresh.join(", "));
   return d;
 }
 

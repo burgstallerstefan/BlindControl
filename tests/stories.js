@@ -203,7 +203,9 @@ const JPG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwY
   await story("Shelly faellt aus: Leiste, ausgegraut, uebrige gehen weiter", async () => {
     await call("POST", "setup/adopt", { ip: "127.0.8.12", name: "Keller" });
     await nav(touch, "home"); await touch.waitForSelector("#alarm:visible >> text=Keller"); await touch.click("#alarm-bar"); await touch.waitForSelector("#alarm-list >> text=Hat der Shelly Strom");
-    await touch.locator(".card.gone", { hasText: "Keller" }).waitFor(); await touch.click("#alarm-bar"); await touch.click("[data-all=open]"); await touch.waitForSelector("#toast.show >> text=Keller", { timeout: 15000 });
+    await touch.locator(".card.gone", { hasText: "Keller" }).waitFor(); await touch.click("#alarm-bar"); 
+    const quiet = touch.waitForResponse(r => r.url().endsWith("/api/all/open"), { timeout: 20000 }); await touch.click("[data-all=open]"); eq((await (await quiet).json()).failed.some(t => t.startsWith("Keller")), true, "gemeldet");
+    await touch.waitForTimeout(300); eq(await touch.locator("#toast.show", { hasText: "Keller" }).count(), 0, "kein doppelter Hinweis");
     if (!["opening", "open", "stopped"].includes((await blind("Büro")).state)) throw Error("Büro faehrt nicht");
     if (await touch.locator("#alarm-list").isVisible()) await touch.click("#alarm-bar");
     await touch.click("#alarm-x"); await touch.waitForSelector("#alarm", { state: "hidden" }); await phone.waitForSelector("#alarm", { state: "hidden" });
