@@ -48,6 +48,7 @@ jobs:
         run: |
           git fetch -q origin main
           if ! git log --format=%s "$GITHUB_SHA..FETCH_HEAD" | grep -qvF "[skip ci]"; then
+            # Grundsystem geaendert (siehe README, Versionen)? Dann hier die erste Zahl erhoehen.
             echo "version=2.0.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
           fi
       - if: steps.v.outputs.version

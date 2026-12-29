@@ -79,6 +79,13 @@ Aktualisiert wird die Anwendung, nicht das Linux darunter. Dafür den Installer 
 
 Das Repo muss öffentlich lesbar bleiben, sonst finden die Pis die Updates nicht. Wer auf `main` schreiben darf, bestimmt, was auf den Pis läuft.
 
+### Versionen
+
+- **Erste Zahl** (2.0.x → 3.0.x): Das Grundsystem hat sich geändert. Das Online-Update erneuert nur die App, deshalb müssen beide Pis einmal mit dem neuen Image installiert werden, mit „Bisherige Einstellungen behalten“.
+- **Letzte Zahl**: Nur die App hat sich geändert, das Online-Update genügt.
+
+Zum Grundsystem gehört alles unter `image/`, was nicht über `image/programme.sh` ins Update-Paket kommt: Pakete, Dienste, Startdateien, Installer. Wer dort etwas ändert, erhöht im selben Commit die erste Zahl in `.github/workflows/build.yml`.
+
 ## Vor der Inbetriebnahme zu klären
 
 - [ ] **Wie sind die Wandtaster verkabelt?** Richtig ist: Taster an die Eingänge S1 und S2 des Shelly, nur der Shelly schaltet den Motor. Dann verriegelt er beide Richtungen, und die Anzeige bekommt jede Fahrt mit. Hängen die Taster direkt am Motor, können Taster und Shelly gleichzeitig verschiedene Richtungen einschalten. Das kann den Motor zerstören. In diesem Fall die Steuerung nicht verwenden, bis eine Elektrofachkraft umverdrahtet hat.
