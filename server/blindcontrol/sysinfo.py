@@ -1,9 +1,10 @@
 """Zustand des Raspberry Pi: Temperatur, Stromversorgung, Speicher, Laufzeit. Laeuft auf beiden Pis."""
 import glob
 import os
+import re
 import time
 
-HOT, COOL = 70, 65  # Warnung ab 70 Grad (ab 80 bremst der Pi), sie geht erst unter 65 wieder weg
+HOT, COOL = 75, 70  # Warnung ab 75 Grad (ab 80 bremst der Pi), sie geht erst unter 70 wieder weg
 KEEP_VOLT = 600  # Sekunden, die eine kurze Unterspannung sichtbar bleibt
 RANGES = {"temp": (-40, 150), "uptime": (0, 10**9), "free": (0, 10**6), "total": (0, 10**6), "mem": (0, 100)}
 
@@ -34,6 +35,18 @@ def clean(d):
     out["wlan"] = d["wlan"][:160] if isinstance(d.get("wlan"), str) else ""
     out["hot"], out["low"] = d.get("hot") is True, d.get("low") is True
     return out
+
+
+def read_radio(d):
+    """Zustand des Hotspots aus der Diagnose eines Repeaters: "In Ordnung", die Ursache oder "" fuer unbekannt."""
+    if not isinstance(d, dict) or not isinstance(d.get("netz.txt"), str):
+        return ""
+    for part in re.split(r"\n\s*\n", d["netz.txt"]):
+        if re.search(r"^GENERAL\.CONNECTION:\s*blindcontrol-hotspot\s*$", part, re.M) and re.search(r"^GENERAL\.STATE:\s*100\b", part, re.M):
+            return "In Ordnung"
+    chip = re.search(r"^== /run/blindcontrol/funk\.txt\n(.+)$", str(d.get("zustand.txt")), re.M)
+    chip = chip[1].strip()[:160] if chip else ""
+    return chip if chip not in ("", "bereit") and not chip.startswith("(") else "Hotspot startet nicht"
 
 
 class System:

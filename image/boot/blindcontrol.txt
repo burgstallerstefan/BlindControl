@@ -16,9 +16,8 @@ automatisch=
 # WLAN, in dem die Shellys haengen. Den Namen nur aendern, wenn auch alle Shellys
 # umgestellt werden, sonst finden sie den Hotspot nicht mehr.
 hotspot_name=ShellyAP
-# Nur noetig, damit bereits eingerichtete Shellys den Hotspot wiederfinden: hier ihr
-# bisheriges Passwort eintragen. Leer = zufaelliges Passwort. Aendern danach in der
-# Oberflaeche unter Einrichten, dann bekommen es auch alle Shellys.
+# Eigenes Passwort des Hotspots. Leer = Auslieferpasswort. Aendern danach in der
+# Oberflaeche unter Einstellungen, dann bekommen es auch alle Shellys.
 hotspot_passwort=@PASSWORT@
 hotspot_ip=192.168.8.1
 hotspot_kanal=6

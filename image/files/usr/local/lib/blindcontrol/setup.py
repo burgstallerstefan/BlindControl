@@ -4,12 +4,12 @@ import ipaddress
 import json
 import os
 import re
-import secrets
 import subprocess
 import sys
 
 BOOT = os.environ.get("BC_BOOT", "/boot/firmware")
 ROOT = os.environ.get("BC_ROOT", "")
+STANDARD = "shellypass"  # Auslieferpasswort des Hotspots, bewusst oeffentlich; aendern unter Einstellungen
 DEFAULTS = {"name": "arx-home", "rolle": "server", "hotspot_name": "ShellyAP", "hotspot_passwort": "",
             "hotspot_ip": "192.168.8.1", "hotspot_kanal": "6", "wlan_land": "AT",
             "server_ip": "192.168.10.2", "repeater_ip": "192.168.10.3", "drehung": "0",
@@ -96,7 +96,7 @@ def hotspot_password(wanted):
     if wanted and wanted != d.get("txt"):
         d = {"passwort": wanted, "quelle": "txt", "txt": wanted}
     elif not d:
-        d = {"passwort": secrets.token_hex(8), "quelle": "zufall", "txt": ""}
+        d = {"passwort": STANDARD, "quelle": "standard", "txt": ""}
     write(state, json.dumps(d), 0o600)
     return d["passwort"]
 

@@ -15,13 +15,15 @@ from pathlib import Path
 import aiohttp
 
 from . import __version__
+from .config import STANDARD
 from .shelly import Shelly, ShellyError
 from .backup import read_backup, restore_photos, write_backup
+from .mdns import Name
 from .screen import DELAYS, MODES, Photos, load_weather, search_places
 from .sun import PLACES, sun_times, window_sun
-from .sysinfo import COOL, HOT, System, cable_out, clean
+from .sysinfo import COOL, HOT, System, cable_out, clean, read_radio
 from .store import clean_facing, clean_time, label, new_blind, parse_import
-from .wifi import RepeaterGone, WifiError
+from .wifi import REPEATER_PORT, RepeaterGone, WifiError
 
 START_GAP = 0.4  # Sekunden zwischen zwei Motorstarts
 CLOCK = r"([01]\d|2[0-3]):[0-5]\d"
@@ -52,7 +54,7 @@ def clean_touch(t):
 
 def clean_settings(d):
     """Einstellungen aus einem Backup; Unbekanntes und Ungueltiges faellt auf die Vorgabe zurueck."""
-    out = {"location": None, "auto_update": d.get("auto_update") is not False, "repeater": False, "muted": [],
+    out = {"location": None, "auto_update": d.get("auto_update") is not False and not d.get("update_once"), "repeater": False, "muted": [],
            "screen": {"mode": "both", "after": 5, "rotate": None, "touch": None}}
     try:
         loc = d["location"]
@@ -96,6 +98,10 @@ class Manager:
     def __init__(self, settings, store, wifi):
         self.s, self.store, self.wifi = settings, store, wifi
         hotspot = store.load_hotspot()
+        # Frueher bekam eine neue Installation ein Zufallspasswort. Solange kein Shelly es kennt, gilt das Auslieferpasswort.
+        if hotspot.get("quelle") == "zufall" and not any(b["mac"] for b in store.blinds):
+            store.save_hotspot(STANDARD, "standard")
+            hotspot = store.load_hotspot()
         settings.hotspot_password = hotspot.get("passwort", settings.hotspot_password)
         self.password_changed = hotspot.get("quelle") != "txt"
         self.rt = {}
@@ -109,7 +115,10 @@ class Manager:
         self.session = None
         self.batch = 0
         self.fault_seen = {}  # ausgeblendete Stoerungen: wann zuletzt vorhanden, monoton
+        self.update_running = None
+        self.name = Name()
         self.repeater_seen = None  # letztes Lebenszeichen, monoton
+        self.radio, self.radio_at, self.radio_task = "", None, None  # Hotspot eines Repeaters, der ihn nicht selbst meldet
         self.started = time.monotonic()
         self.system = System(__version__, os.path.dirname(store.path))
         self.main_info, self.repeater_info = self.system.read(), None
@@ -148,11 +157,14 @@ class Manager:
 
     async def stop(self):
         tasks = [*self.tasks.values(), self.sched_task, self.net_task, self.weather_task, self.system_task]
+        if self.radio_task:
+            tasks.append(self.radio_task)
         if self.job_task and not self.job_task.done():
             tasks.append(self.job_task)  # stellt im finally den Hotspot wieder her
         for t in tasks:
             t.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        self.name.close()
         await self.session.close()
         await self.shelly_session.close()
 
@@ -187,7 +199,7 @@ class Manager:
                 "screen": self.store.settings["screen"], "photos": self.photos.names(), "weather": self.weather,
                 "today": [self._today(sc, now) for sc in self.store.schedules], "location": self.store.settings["location"],
                 "muted": self.store.settings["muted"], "ssh": os.path.exists(self.ssh_pid),
-                "auto_update": self.store.settings["auto_update"], "update": self.update_info(), "net": self.net,
+                "auto_update": self.store.settings["auto_update"] and not self.store.settings.get("update_once"), "update": self.update_info(), "net": self.net,
                 "password_changed": self.password_changed, "blinds": blinds, "schedules": self.store.schedules, "job": self.job,
                 "clock": {"now": time.time(), "text": datetime.now().strftime("%H:%M"),
                           "date": datetime.now().strftime("%Y-%m-%d"), "ok": self.clock_ok()}}
@@ -408,6 +420,8 @@ class Manager:
     # ---------- Verwalten ----------
     def add(self, name, ip, up=None, down=None, mac=""):
         ip = self.s.check_ip(ip)
+        if ip in (self.s.hotspot_ip, self.net.get("ip")):
+            raise ValueError(f"{ip} gehört dem {'Repeater' if ip == self.s.hotspot_ip else 'Main-Pi'}. Bitte dem Shelly eine andere Adresse geben")
         for b in self.store.blinds:
             if b["ip"] == ip or (mac and b["mac"] == mac):
                 raise ValueError(f"{ip} ist bereits als „{label(b)}“ angelegt")
@@ -675,7 +689,7 @@ class Manager:
 
         .2 bis .20 bleiben frei: Dort koennen noch Shellys aus der ersten Version auftauchen.
         """
-        used = {b["ip"] for b in self.store.blinds} | {self.s.hotspot_ip}
+        used = {b["ip"] for b in self.store.blinds} | {self.s.hotspot_ip, self.net.get("ip")}
         for h in self.s.shelly_net.hosts():
             ip = str(h)
             if ip in used or not 21 <= int(ip.split(".")[-1]) <= 199:
@@ -979,8 +993,30 @@ class Manager:
         self.store.save()
         self.notify()
 
+    def update_now(self):
+        """Einmal aktualisieren, auch wenn es sonst aus ist. Das Update-Programm laeuft alle fuenf Minuten und liest nur
+        diese Einstellung, deshalb gilt sie so lange als eingeschaltet, bis es fertig ist."""
+        s = self.store.settings
+        if s["auto_update"]:
+            raise ValueError("Es wird bereits nach Updates gesucht")
+        s |= {"auto_update": True, "update_once": time.time()}
+        self.store.save()
+        self.notify()
+
+    def end_update_now(self):
+        since = self.store.settings.get("update_once")
+        if not since:
+            return
+        try:
+            done = os.path.getmtime(self.s.update_state) > since and not self.update_info().get("running")
+        except OSError:
+            done = False
+        if done or not 0 <= time.time() - since < 1800:
+            self.set_auto_update(False)
+
     def set_auto_update(self, on):
         self.store.settings["auto_update"] = bool(on)
+        self.store.settings.pop("update_once", None)
         self.store.save()
         self.notify()
 
@@ -1024,7 +1060,7 @@ class Manager:
                     return None
         except (OSError, ValueError, AttributeError):
             pass
-        if not self.store.settings["auto_update"] or not os.path.isdir(self.s.app_dir + "/programme"):
+        if not os.path.isdir(self.s.app_dir + "/programme"):
             return None
         if not self._package:
             out = io.BytesIO()
@@ -1039,9 +1075,26 @@ class Manager:
         try:
             with open(self.s.update_state, encoding="utf-8") as f:
                 d = json.load(f)
-            return {k: d.get(k) for k in ("check", "checked", "last", "when", "online")}
+            return {k: d.get(k) for k in ("check", "checked", "last", "when", "online")} | {
+                "running": self.updating(d), "searching": bool(self.store.settings.get("update_once"))}
         except (OSError, ValueError, AttributeError):
-            return {}
+            return {"searching": bool(self.store.settings.get("update_once"))}
+
+    def updating(self, d):
+        """Version, die gerade eingespielt wird, sonst "". Sie liegt dann schon im freien Platz oder startet gerade."""
+        if isinstance(d.get("pending"), dict):
+            return str(d["pending"].get("to") or "")
+        here = os.path.realpath(self.s.app_dir)
+        other = {"a": "b", "b": "a"}.get(os.path.basename(here))
+        if not other or not self.store.settings["auto_update"] or str(d.get("check")).startswith("Laden"):
+            return ""
+        try:
+            with open(f"{os.path.dirname(here)}/{other}/server/blindcontrol/__init__.py", encoding="utf-8") as f:
+                new = re.search(r'__version__ = "(\d+(?:\.\d+){1,3})"', f.read())[1]
+        except (OSError, TypeError):
+            return ""
+        newer = [int(x) for x in new.split(".")] > [int(x) for x in __version__.split(".")]
+        return new if newer and new not in (d.get("bad") or []) else ""
 
     async def run_due(self, now):
         """Fuehrt alles aus, was seit der letzten Pruefung faellig wurde (auch nach kurzem Neustart)."""
@@ -1091,6 +1144,10 @@ class Manager:
         except (OSError, ValueError, KeyError):
             net["ssid"] = ""
         net["host"], net["ip"] = own_address()
+        try:
+            net["host"] = await self.name.check(net["host"], net["ip"])
+        except OSError as e:
+            print(f"Name im Heimnetz: {e}", flush=True)
         if net != self.net:
             self.net = net
             self.notify()
@@ -1111,6 +1168,18 @@ class Manager:
             self.store.settings["repeater"] = True
             self.store.save()
         if fresh:
+            self.radio_at = None
+            self.notify()
+
+    async def ask_radio(self, ip):
+        """Ein Repeater mit aelterem Image meldet den Hotspot nicht von selbst. Seine Diagnose verraet ihn trotzdem."""
+        try:
+            async with self.session.get(f"http://{ip}:{REPEATER_PORT}/diagnose", timeout=aiohttp.ClientTimeout(total=90)) as r:
+                self.radio = read_radio(await r.json())
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError):
+            self.radio = ""  # unbekannt, beim naechsten Mal wieder
+        if self.repeater_info:
+            self.repeater_info["wlan"] = self.radio
             self.notify()
 
     def repeater_answer(self, ip):
@@ -1121,6 +1190,11 @@ class Manager:
 
     def set_repeater_info(self, d, ip):
         info = clean(d) | {"ip": ip}
+        if "wlan" not in d and ip == self.s.repeater_ip:
+            info |= {"wlan": self.radio, "old": True}
+            now = time.monotonic()
+            if (self.radio_at is None or now - self.radio_at > 180) and (not self.radio_task or self.radio_task.done()):
+                self.radio_at, self.radio_task = now, asyncio.create_task(self.ask_radio(ip))
         hot = bool(self.repeater_info and self.repeater_info["hot"])  # Grenze gilt auch fuer einen aelteren Repeater
         info["hot"] = info["temp"] is not None and info["temp"] >= (COOL if hot else HOT)
         if info != self.repeater_info:
@@ -1162,6 +1236,10 @@ class Manager:
             try:
                 self.system.watch()
                 self.forget_muted()
+                self.end_update_now()
+                if (running := self.update_info().get("running")) != self.update_running:
+                    self.update_running = running
+                    self.notify()
                 if n % 6 == 0 and (info := self.system.read()) != self.main_info:
                     self.main_info = info
                     self.notify()

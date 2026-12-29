@@ -16,7 +16,7 @@ from blindcontrol.config import Settings
 from blindcontrol.manager import Manager
 from blindcontrol.shelly import ShellyError
 from blindcontrol.sim import SimShelly, start_world
-from blindcontrol.store import Store, clean_time, parse_import
+from blindcontrol.store import Store, clean_time, new_blind, parse_import
 from blindcontrol.wifi import Wifi, WifiError, split_terse
 
 
@@ -186,12 +186,6 @@ async def short_wait(self, seconds=0, profile=None):
     raise ShellyError("weg")
 
 
-def test_no_password_in_repo():
-    import subprocess
-    old = "shelly" + "pass"
-    assert subprocess.run(["grep", "-rqI", old, "server", "image", "tests", "README.md"]).returncode == 1
-
-
 def test_setup_password_rules(tmp_path):
     import os
     import subprocess
@@ -217,7 +211,8 @@ def test_setup_password_rules(tmp_path):
             assert 'BC_SERVER="127.0.0.1"' in env and 'BC_REPEATER_IP="192.168.10.3"' in env
         return d["passwort"]
     first = run("")
-    assert len(first) == 16 and run("") == first      # zufaellig, bleibt aber gleich
+    from blindcontrol.config import STANDARD
+    assert first == run("") == STANDARD               # Auslieferpasswort, in App und Image gleich
     assert run("vorgabe123") == "vorgabe123"
     Store(str(state.parent)).save_hotspot("ausDerApp1")
     assert run("vorgabe123") == "ausDerApp1"          # alte Vorgabe ueberschreibt nicht
@@ -1045,7 +1040,7 @@ async def test_repeater_radio(tmp_path, monkeypatch):
     fine = r.nmcli
     r.nmcli = lambda *a, **k: (0, "", "") if "--active" in a else (4, "", "kein Geraet")
     r.keep_hotspot()
-    assert r.wlan == ["Hotspot startet nicht"]
+    assert r.wlan == ["Hotspot startet nicht (kein Geraet)"]
     r.nmcli = fine
 
 
@@ -1063,7 +1058,7 @@ def test_sysinfo(tmp_path):
     put("sys/class/hwmon/hwmon1/name", "rpi_volt\n")
     put("sys/class/hwmon/hwmon1/in0_lcrit_alarm", "0\n")
     s.watch()
-    for raw, temp, hot in (("48312", 48, False), ("70000", 70, True), ("67000", 67, True), ("64000", 64, False), ("69000", 69, False)):
+    for raw, temp, hot in (("48312", 48, False), ("75000", 75, True), ("72000", 72, True), ("69000", 69, False), ("74000", 74, False)):
         put("sys/class/thermal/thermal_zone0/temp", raw + "\n")
         i = s.read()
         assert (i["temp"], i["hot"]) == (temp, hot)
@@ -1465,7 +1460,7 @@ def test_label():
 
 async def test_repeater_hot(world):
     m, _, _ = world
-    for temp, hot in ((69, False), (70, True), (66, True), (64, False)):
+    for temp, hot in ((74, False), (75, True), (71, True), (69, False)):
         m.set_repeater_info({"temp": temp, "hot": False}, "192.168.10.3")
         assert m.repeater_info["hot"] is hot
 
@@ -1487,3 +1482,139 @@ async def test_home(world):
     with pytest.raises(ValueError, match="noch nicht"):
         await m.home(a["id"])
     assert "Shelly.SetProfile" not in [x[0] for x in d.calls]
+
+
+async def test_old_repeater_hotspot(world, monkeypatch):
+    """Ein Repeater mit aelterem Image meldet den Hotspot nicht, der Main-Pi liest ihn aus dessen Diagnose."""
+    from aiohttp import web
+
+    from blindcontrol import manager
+    from blindcontrol.sysinfo import read_radio
+    on = {"netz.txt": "GENERAL.DEVICE: eth0\nGENERAL.STATE: 100 (connected)\nGENERAL.CONNECTION: lan\n\n"
+                      "GENERAL.DEVICE: funk0\nGENERAL.STATE: 100 (connected)\nGENERAL.CONNECTION: blindcontrol-hotspot\nIP4.ADDRESS[1]: 192.168.8.1/24\n"}
+    off = {"netz.txt": "GENERAL.DEVICE: eth0\nGENERAL.STATE: 100 (connected)\nGENERAL.CONNECTION: lan\n",
+           "zustand.txt": "== /proc/cmdline\nx\n\n== /run/blindcontrol/funk.txt\nChip meldet sich nicht (mmc1: error -110)\n\n== /x\n1"}
+    assert read_radio(on) == "In Ordnung" and read_radio(off) == "Chip meldet sich nicht (mmc1: error -110)"
+    assert read_radio({"netz.txt": ""}) == "Hotspot startet nicht" and read_radio({}) == read_radio([]) == ""
+    now = [off]
+    app = web.Application()
+
+    async def diagnose(_):
+        return web.json_response(now[0])
+    app.router.add_get("/diagnose", diagnose)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    await web.TCPSite(runner, "127.0.0.1", 8019).start()
+    monkeypatch.setattr(manager, "REPEATER_PORT", 8019)
+    m, _, _ = world
+    monkeypatch.setattr(m.s, "repeater_ip", "127.0.0.1")
+    monkeypatch.setattr(manager, "cable_out", lambda: False)
+    try:
+        m.repeater_alive()
+        m.set_repeater_info({"model": "Pi"}, "127.0.0.1")
+        await until(lambda: "wlan:repeater" in m.faults())
+        assert "-110" in m.repeater_info["wlan"]
+        now[0] = on
+        m.set_repeater_info({"model": "Pi"}, "127.0.0.1")
+        assert "-110" in m.repeater_info["wlan"]  # hoechstens alle drei Minuten fragen
+        m.radio_at -= 200
+        m.set_repeater_info({"model": "Pi"}, "127.0.0.1")
+        await until(lambda: m.repeater_info["wlan"] == "In Ordnung")
+        m.set_repeater_info({"model": "Pi", "wlan": ""}, "127.0.0.1")
+        assert m.repeater_info["wlan"] == ""      # ein neuer Repeater meldet es selbst
+    finally:
+        await runner.cleanup()
+
+
+async def test_update_running(world, tmp_path):
+    """Ein laufendes Update ist sichtbar, auch mit dem Update-Programm eines aelteren Images, und danach wieder weg."""
+    m, _, _ = world
+    m.s.app_dir, m.s.update_state = str(tmp_path / "aktuell"), str(tmp_path / "status.json")
+
+    def slot(name, version):
+        (tmp_path / name / "server/blindcontrol").mkdir(parents=True, exist_ok=True)
+        (tmp_path / name / "server/blindcontrol/__init__.py").write_text(f'__version__ = "{version}"\n')
+
+    def running(**st):
+        (tmp_path / "status.json").write_text(json.dumps(st))
+        return m.snapshot()["update"]["running"]
+    slot("a", "2.0.0")
+    (tmp_path / "aktuell").symlink_to("a")
+    assert running(check="Aktuell") == ""
+    slot("b", "1.9.9")
+    assert running(check="Aktuell") == ""
+    slot("b", "2.0.10")
+    assert running(check="Aktuell") == "2.0.10"
+    assert running(check="Aktuell", bad=["2.0.10"]) == ""
+    assert running(check="Laden von Version 2.0.10 fehlgeschlagen, neuer Versuch folgt") == ""
+    assert running(check="Aktuell", bad=["2.0.10"], pending={"to": "2.0.10", "back": "a"}) == "2.0.10"
+    m.store.settings["auto_update"] = False
+    assert running(check="Aktuell") == ""
+
+
+async def test_update_now(world, tmp_path):
+    """Automatik aus, Knopf gedrueckt: gilt einmal als an, bis das Update-Programm fertig ist."""
+    from blindcontrol.manager import clean_settings
+    m, c, _ = world
+    m.s.app_dir, m.s.update_state, st = str(tmp_path / "x"), str(tmp_path / "status.json"), tmp_path / "status.json"
+    stored = lambda: json.loads(open(m.store.path).read())["settings"]
+    assert (await c.post("/api/update-now", json={})).status == 400  # laeuft ohnehin automatisch
+    await c.put("/api/auto-update", json={"on": False})
+    assert (await c.post("/api/update-now", json={})).status == 200
+    assert stored()["auto_update"] is True and not clean_settings(stored())["auto_update"]
+    s = m.snapshot()
+    assert s["auto_update"] is False and s["update"]["searching"]
+    m.end_update_now()
+    assert m.store.settings["auto_update"]
+    st.write_text(json.dumps({"check": "Aktuell", "pending": {"to": "2.0.9", "back": "a"}}))
+    os.utime(st, (time.time() + 5,) * 2)
+    m.end_update_now()
+    assert m.store.settings["auto_update"]                  # wird gerade eingespielt
+    st.write_text(json.dumps({"check": "Aktuell"}))
+    os.utime(st, (time.time() + 5,) * 2)
+    m.end_update_now()
+    s = m.snapshot()
+    assert stored()["auto_update"] is False and not s["auto_update"] and not s["update"]["searching"]
+
+
+def test_mdns_packets():
+    """Namen aus echten Paketen, auch in anderer Schreibweise, und nie fuer fremde Namen."""
+    import struct
+
+    from blindcontrol.mdns import addresses, encode, question, record
+    n, head = encode("arx-home.local"), lambda *h: struct.pack(">6H", *h)
+    ask = lambda name, kind=1, cls=1: head(0, 0, 1, 0, 0, 0) + name + struct.pack(">HH", kind, cls)
+    assert question(ask(n), n) == (True, False) and question(ask(n, cls=0x8001), n) == (True, True)
+    assert question(ask(encode("ARX-Home.local"), 255), n)[0]
+    assert not question(ask(encode("arx-home-2.local")), n)[0] and not question(ask(n, 28), n)[0]
+    assert not question(b"", n)[0] and not question(ask(n)[:-3], n)[0]
+    answer = head(0, 0x8400, 0, 1, 0, 0) + record(n, "192.168.8.99")
+    assert addresses(answer, n) == {"192.168.8.99"} and not question(answer, n)[0]
+    legacy = head(7, 0x8400, 1, 1, 0, 0) + n + struct.pack(">HH", 1, 1) + b"\xc0\x0c" + record(b"", "192.168.8.5", False)
+    assert addresses(legacy, n) == {"192.168.8.5"}
+    assert addresses(head(0, 0x8400, 0, 1, 0, 0) + record(encode("drucker.local"), "192.168.8.7"), n) == set()
+
+
+async def test_own_addresses_are_taken(world, monkeypatch):
+    """Die Adressen von Main-Pi und Repeater bekommt kein Rollladen, auch nicht automatisch."""
+    m, _, _ = world
+    monkeypatch.setattr(m, "refresh_net", lambda: asyncio.sleep(0))
+    m.net = m.net | {"ip": "127.0.8.21"}
+    for ip, who in (("127.0.8.21", "Main-Pi"), (m.s.hotspot_ip, "Repeater")):
+        with pytest.raises(ValueError, match=who):
+            m.add("X", ip)
+    assert await m._free_ip() != "127.0.8.21"
+
+
+def test_random_password_becomes_standard(tmp_path):
+    """Ein nie benutztes Zufallspasswort weicht dem Auslieferpasswort, ein selbst gewaehltes oder benutztes nie."""
+    from blindcontrol.config import STANDARD
+    store = Store(str(tmp_path))
+    make = lambda: Manager(Settings({}), store, None).s.hotspot_password
+    store.save_hotspot("eigenes123")
+    assert make() == "eigenes123"
+    store.save_hotspot("0123456789abcdef", "zufall")
+    store.blinds.append(new_blind("A", "192.168.8.21", 1, 1, "AABBCC"))
+    assert make() == "0123456789abcdef"
+    store.blinds.clear()
+    assert make() == STANDARD and store.load_hotspot()["quelle"] == "standard"

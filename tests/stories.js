@@ -270,10 +270,20 @@ const JPG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwY
     await nav(touch, "setup"); await nav(phone, "setup"); await touch.waitForSelector("#pis >> text=Main-Pi");
     await touch.waitForSelector("#pis >> text=Hat sich noch nie gemeldet"); await send(info);
     for (const p of [touch, phone]) for (const t of ["52 °C", "In Ordnung", "3 Tage", "11,2 von 14,8 GB", "41 %", "2.0.11", ip]) await p.waitForSelector(`#pis .pi:nth-child(2) >> text=${t}`);
-    await send({ ...info, temp: 83, hot: true, low: true }); await phone.waitForSelector("#alarm-text >> text=Störungen"); await phone.click("#alarm-bar");
+    await send({ ...info, temp: 83, hot: true, low: true }); await phone.waitForSelector("#alarm-text >> text=2 Warnungen"); eq(await phone.evaluate(() => alarm.className), "warn", "Farbe"); await phone.click("#alarm-bar");
     await phone.waitForSelector("#alarm-list >> text=Zu heiß (83 °C)"); await phone.waitForSelector("#alarm-list >> text=Zu wenig Strom"); await phone.click("#alarm-bar");
     if (OUT) for (const [p, n] of [[touch, "touch"], [phone, "handy"]]) { await p.locator("#pis").scrollIntoViewIfNeeded(); await p.screenshot({ path: `${OUT}/pis-${n}.png` }); }
     await send(info); await until(async () => !(await phone.locator("#pis .bad").count()), "Warnung weg");
+    await send({ ...info, wlan: "Chip meldet sich nicht (mmc1: error -110)" }); await phone.waitForSelector("#alarm-text >> text=Hotspot ShellyAP läuft nicht"); eq(await phone.evaluate(() => alarm.className), "", "Farbe");
+    await phone.waitForSelector("#pis >> text=ShellyAP läuft nicht: Chip"); await phone.waitForSelector("#links >> text=Kabel verbunden. ShellyAP läuft nicht");
+    if (OUT) await phone.screenshot({ path: `${OUT}/hotspot.png` });
+    const v = (await state()).version; await send({ ...info, wlan: "In Ordnung" }); await phone.waitForSelector("#alarm-text >> text=Der Repeater bekommt"); eq(await phone.evaluate(() => [alarm.className, $("#alarm-x").hidden]), ["info", true], "Info");
+    if (OUT) await phone.screenshot({ path: `${OUT}/info.png` });
+    await send({ ...info, version: v, wlan: "In Ordnung" }); await phone.waitForSelector("#alarm", { state: "hidden" }); // von selbst wieder weg
+  });
+  await story("Hotspot-Passwort nachsehen", async () => {
+    await nav(phone, "setup"); await phone.click("#do-pass"); await phone.click("#dlg >> text=Anzeigen"); await until(async () => !(await phone.locator("#dlg >> text=••••").count()), "Passwort sichtbar");
+    if (OUT) await phone.screenshot({ path: `${OUT}/passwort.png` }); await phone.keyboard.press("Escape"); await phone.waitForSelector("#dlg", { state: "hidden" });
   });
   await story("Seiten passen auf alle Bildschirmgroessen", async () => {
     for (const [w, h] of [[800, 480], [1024, 600], [1280, 800], [1920, 1080], [360, 640]]) { await phone.setViewportSize({ width: w, height: h });

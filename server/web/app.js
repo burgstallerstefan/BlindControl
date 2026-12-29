@@ -134,7 +134,7 @@ function drawLock() {
   if (lock.hidden) return;
   const m = S.screen.mode, w = ["both", "weather"].includes(m) && S.weather;
   lock.classList.toggle("black", m === "black"); lock.classList.toggle("night", S.sun.sky === "night");
-  $("#lock-time").textContent = S.clock.text; $("#lock-date").textContent = longDate(); const al = alarms().filter(a => !muted(a)).length; $("#lock-next").textContent = [al && (al === 1 ? "1 Störung" : `${al} Störungen`), $("#next").textContent].filter(Boolean).join(". ");
+  $("#lock-time").textContent = S.clock.text; $("#lock-date").textContent = longDate(); const al = alarms().filter(a => !muted(a)); $("#lock-next").textContent = [al.length ? word(al) : S.update.running && "Update wird eingespielt", $("#next").textContent].filter(Boolean).join(". ");
   const min = +S.clock.text.slice(3); // wandert leicht, damit sich nichts einbrennt
   $(".face", lock).style.transform = `translate(${(min % 5) * 4 - 8}px,${-(min % 4) * 4}px)`;
   if (changed("lockw", [w, S.clock.date])) $("#lock-weather").replaceChildren(...(w ? [
@@ -312,46 +312,62 @@ document.querySelectorAll("[data-all]").forEach(b => b.onclick = () => api("POST
 /* ---------- Stoerungen ---------- */
 const pis = () => [["Main-Pi", S.system.main], ["Repeater", S.repeater ? S.system.repeater : null]].filter(p => p[1]);
 const since = s => s < 3600 ? `${Math.floor(s / 60)} min` : s < 172800 ? s < 7200 ? "1 Stunde" : `${Math.floor(s / 3600)} Stunden` : `${Math.floor(s / 86400)} Tage`;
+const hotspot = i => i.wlan === "In Ordnung" ? "ShellyAP läuft" : i.wlan ? `ShellyAP läuft nicht: ${i.wlan}` : "Noch nicht bekannt, wird geprüft";
 function renderPis() {
-  if (!changed("pis", [S.system, S.repeater])) return;
+  if (!changed("pis", [S.system, S.repeater, S.version])) return;
   const num = v => String(v).replace(".", ",");
   $("#pis").replaceChildren(...pis().map(([name, i]) => el("div", { class: "item pi" }, el("span", {}, el("b", {}, name), i.model && el("small", {}, i.model),
-    el("dl", {}, ...[["Temperatur", i.temp != null && `${i.temp} °C`, i.hot], ["Strom", i.model && (i.low ? "Zu schwach" : "In Ordnung"), i.low], ["WLAN", i.wlan, i.wlan !== "In Ordnung"], ["Version", i.version], ["Läuft seit", i.uptime != null && since(i.uptime)],
+    el("dl", {}, ...[["Temperatur", i.temp != null && `${i.temp} °C`, i.hot], ["Strom", i.model && (i.low ? "Zu schwach" : "In Ordnung"), i.low], ["Hotspot", name === "Repeater" && hotspot(i), i.wlan && i.wlan !== "In Ordnung"], ["Version", i.version && i.version + (i.old && i.version !== S.version ? ", braucht einmal das neue Image" : "")], ["Läuft seit", i.uptime != null && since(i.uptime)],
       ["Speicher frei", i.free != null && `${num(i.free)} von ${num(i.total)} GB`], ["RAM belegt", i.mem != null && `${i.mem} %`], ["IP-Adresse", i.ip || S.net.ip]]
       .filter(r => r[1]).map(([t, v, bad]) => el("div", bad ? { class: "bad" } : {}, el("dt", {}, t), el("dd", {}, v))))))),
     ...(S.repeater ? S.system.repeater ? [] : ["Noch keine Werte erhalten"] : [S.repeater == null ? "Hat sich noch nie gemeldet" : "Nicht verbunden"]).map(t => el("div", { class: "item" }, el("span", {}, el("b", {}, "Repeater"), el("small", {}, t)))));
 }
+// [Titel, Text, Kennung, Stufe]: Alarm rot (Standard), "warn" gelb, "info" grau und von selbst wieder weg
 function alarms() {
   const list = [];
   if (S.repeater === false) list.push(["Repeater", "Nicht verbunden. Ist er eingeschaltet, und steckt das LAN-Kabel? Die Wandtaster gehen weiter.", "repeater"]);
   for (const b of S.blinds.filter(b => b.online === false || b.error)) list.push([label(b), b.online === false ? `${status(b)}. Hat der Shelly Strom? (${b.ip})` : b.error, (b.online === false ? "offline:" : "fehler:") + b.id]);
-  if (S.net.ssid && !S.net.wlan && !S.net.lan) list.push(["Internet", `${S.net.ssid} ist nicht erreichbar. Rollläden und Zeitpläne laufen trotzdem.`, "internet"]);
+  if (S.net.ssid && !S.net.wlan && !S.net.lan) list.push(["Internet", `${S.net.ssid} ist nicht erreichbar. Rollläden und Zeitpläne laufen trotzdem.`, "internet", "warn"]);
   for (const [name, i] of pis()) {
     const at = i === S.system.main ? "main" : "repeater";
-    if (i.hot) list.push([name, `Zu heiß (${i.temp} °C). Für Luft sorgen, nicht in die Sonne oder ein geschlossenes Gehäuse.`, "hot:" + at]);
-    if (i.wlan && i.wlan !== "In Ordnung") list.push([name, `Der Hotspot für die Shellys läuft nicht: ${i.wlan}`, "wlan:" + at]);
-    if (i.low) list.push([name, "Zu wenig Strom. Netzteil mit 5 V und 2,5 A und ein kurzes Kabel verwenden.", "low:" + at]);
+    if (i.hot) list.push([name, `Zu heiß (${i.temp} °C). Für Luft sorgen, nicht in die Sonne oder ein geschlossenes Gehäuse.`, "hot:" + at, "warn"]);
+    if (i.wlan && i.wlan !== "In Ordnung") list.push([name, `Der Hotspot ShellyAP läuft nicht, die Shellys können sich nicht verbinden. Ursache: ${i.wlan}`, "wlan:" + at]);
+    if (i.low) list.push([name, "Zu wenig Strom. Netzteil mit 5 V und 2,5 A und ein kurzes Kabel verwenden.", "low:" + at, "warn"]);
   }
   if (!S.clock.ok) list.push(["Uhrzeit", "Nicht bestätigt, Zeitpläne pausieren.", "uhr"]);
   return list;
 }
+function infos() {
+  const list = [], u = S.update.running, r = S.repeater && S.system.repeater;
+  if (u) list.push(["Update", `Version ${u} wird gerade eingespielt. Bitte nicht ausschalten. Die Anzeige startet dabei einmal neu.`, "", "info"]);
+  else if (S.update.searching) list.push(["Update", "Sucht nach einer neuen Version. Das kann bis zu 5 Minuten dauern.", "", "info"]);
+  else if (r && r.wlan && !r.old && r.version && r.version !== S.version) list.push(["Update", `Der Repeater bekommt Version ${S.version}. Bitte nicht ausschalten.`, "", "info"]);
+  return list;
+}
+const word = list => { // Wortwahl nach Stufe
+  const n = list.length, all = l => list.every(a => (a[3] || "bad") === l);
+  return `${n} ${all("bad") ? n === 1 ? "Störung" : "Störungen" : all("warn") ? n === 1 ? "Warnung" : "Warnungen" : n === 1 ? "Meldung" : "Meldungen"}`;
+};
 const muted = a => S.muted.includes(a[2]), mute = (keys, on) => api("PUT", "muted", { keys, on });
 function openAlarm(on) { $("#alarm-list").hidden = !on; $("#alarm-bar").setAttribute("aria-expanded", String(on)); }
 function renderAlarm() {
-  const all = alarms(), list = all.filter(a => !muted(a)), hidden = all.length - list.length, seenNow = S.blinds.filter(b => b.online).length, n = S.blinds.length;
+  const all = alarms(), shown = all.filter(a => !muted(a)), hidden = all.length - shown.length, list = [...shown, ...infos()], main = shown.length ? shown : list, seenNow = S.blinds.filter(b => b.online).length, n = S.blinds.length;
   $("#alarm").hidden = !list.length;
+  $("#alarm").className = list.some(a => !a[3]) ? "" : list.some(a => a[3] === "warn") ? "warn" : "info";
+  $("#alarm-x").hidden = !shown.length;
   if (!list.length) openAlarm(false);
-  $("#alarm-text").textContent = list.length === 1 ? `${list[0][0]}: ${list[0][1].split(". ")[0].replace(/\.$/, "")}` : `${list.length} Störungen: ${[...new Set(list.map(a => a[0]))].join(", ")}`;
-  if (changed("alarm", list)) $("#alarm-list").replaceChildren(...list.map(([t, d, key]) => el("div", { class: "item" }, el("span", {}, el("b", {}, t), el("small", {}, d)), el("button", { onclick: () => mute([key], true) }, "Ausblenden"))));
+  $("#alarm-text").textContent = main.length === 1 ? `${main[0][0]}: ${main[0][1].split(". ")[0].replace(/\.$/, "")}` : `${word(main)}: ${[...new Set(main.map(a => a[0]))].join(", ")}`;
+  if (changed("alarm", list)) $("#alarm-list").replaceChildren(...list.map(([t, d, key, level = "bad"]) => el("div", { class: "item" }, el("i", { class: "dot " + level }), el("span", {}, el("b", {}, t), el("small", {}, d)), key && el("button", { onclick: () => mute([key], true) }, "Ausblenden"))));
   $("nav [data-view=setup]").classList.toggle("fault", hidden > 0);
   $("#faults").hidden = !all.length;
-  if (changed("faults", [all, S.muted])) $("#faults .group").replaceChildren(...all.map(a => el("div", { class: "item" }, el("span", {}, el("b", {}, a[0]), el("small", {}, a[1])),
+  if (changed("faults", [all, S.muted])) $("#faults .group").replaceChildren(...all.map(a => el("div", { class: "item" }, el("i", { class: "dot " + (a[3] || "bad") }), el("span", {}, el("b", {}, a[0]), el("small", {}, a[1])),
     el("button", { onclick: () => mute([a[2]], !muted(a)) }, muted(a) ? "Wieder anzeigen" : "Ausblenden"))));
   const line = (state, t, d) => el("div", { class: "item" }, el("i", { class: "dot " + state }), el("span", {}, el("b", {}, t), el("small", {}, d)));
   const net = S.net.lan || S.net.wlan;
-  if (changed("links", [seenNow, n, S.repeater, net, S.net])) $("#links").replaceChildren(
+  const radio = S.repeater && S.system.repeater, dead = radio && radio.wlan && radio.wlan !== "In Ordnung";
+  if (changed("links", [seenNow, n, S.repeater, net, S.net, radio])) $("#links").replaceChildren(
     line(!n ? "none" : seenNow < n ? "bad" : "", "Shellys", n ? `${seenNow} von ${n} verbunden` : "Noch keine angelegt"),
-    line(S.repeater == null ? "none" : S.repeater ? "" : "bad", "Repeater", S.repeater == null ? "Hat sich noch nie gemeldet" : S.repeater ? "Verbunden" : "Nicht verbunden"),
+    line(S.repeater == null ? "none" : S.repeater && !dead ? "" : "bad", "Repeater", S.repeater == null ? "Hat sich noch nie gemeldet" : S.repeater ? `Kabel verbunden. ${radio ? hotspot(radio) : ""}` : "Nicht verbunden"),
     line(net ? "" : S.net.ssid ? "bad" : "none", "Internet", net ? "Verbunden" : "Nicht verbunden, wird nur für Wetter, Uhrzeit und Updates gebraucht"),
     line(S.net.ip ? "" : "none", "App am Handy", S.net.ip ? `Im selben WLAN: http://${S.net.host} oder http://${S.net.ip}` : "Der Main-Pi ist noch nicht im Heimnetz. Unter Internet mit dem WLAN verbinden"));
 }
@@ -588,6 +604,7 @@ $("#do-add").onclick = $("#empty-add").onclick = addDialog;
 $("#do-home").onclick = () => confirmBox("Alle in Ausgangsposition", "Alle eingerichteten Rollläden fahren nacheinander versetzt ganz auf, bis zum Anschlag. Das dauert bis zu zwei Minuten. Anhalten geht jederzeit mit Stopp auf der Seite Rollläden. Bitte nur starten, wenn nichts im Weg ist.", "Alle auffahren", async () => {
   const r = await api("POST", "setup/home", {}); if (r && !r.failed.length) toast("Alle fahren auf");
 });
+$("#do-update").onclick = () => api("POST", "update-now", {});
 $("#do-auto").onclick = () => api("PUT", "auto-update", { on: !S.auto_update });
 async function placeDialog(then) {
   const first = await api("GET", "places");
@@ -639,8 +656,9 @@ $("#do-net").onclick = () => {
 };
 $("#do-pass").onclick = () => {
   const abc = "abcdefghkmnpqrstuvwxyz23456789", rnd = crypto.getRandomValues(new Uint32Array(14));
-  const [f, i] = field("Neues Passwort (8 bis 63 Zeichen)", { value: [...rnd].map(x => abc[x % abc.length]).join(""), maxLength: 63, autocapitalize: "off" });
-  dialog("Hotspot-Passwort ändern", [f, el("p", { class: "muted" }, "Am besten jetzt notieren. Alle Shellys müssen eingeschaltet und verbunden sein, auch noch nicht angelegte. Der Vorgang dauert einige Minuten, bitte so lange nichts ausschalten.")],
+  const [f, i] = field("Neues Passwort, zufälliger Vorschlag (8 bis 63 Zeichen)", { value: [...rnd].map(x => abc[x % abc.length]).join(""), maxLength: 63, autocapitalize: "off" });
+  const now = el("b", {}, "••••••••"), show = el("button", { type: "button", onclick: async () => { const r = await api("GET", "setup/password"); if (r) { now.textContent = r.password || "Noch keines"; show.hidden = true; } } }, "Anzeigen");
+  dialog("Hotspot-Passwort", [el("div", { class: "row" }, el("div", { class: "t" }, el("span", {}, "Derzeit gültig für ShellyAP"), now), show), f, el("p", { class: "muted" }, "Am besten jetzt notieren. Alle Shellys müssen eingeschaltet und verbunden sein, auch noch nicht angelegte. Der Vorgang dauert einige Minuten, bitte so lange nichts ausschalten.")],
     [el("button", { type: "button", class: "primary", onclick: async () => { if (await api("POST", "setup/password", { password: i.value })) { dlg.close(); $("#page").scrollTo(0, 0); } } }, "Ändern")]);
 };
 $("#do-rotate").onclick = () => {
@@ -770,12 +788,14 @@ function renderSetup() {
   $("#place-text").textContent = S.location ? `${S.location.name}, Sonne heute ${S.sun.rise} bis ${S.sun.set}` : "Für Zeitpläne nach Sonnenauf- und -untergang";
   const n = S.net, u = S.update;
   $("#net-text").textContent = n.lan ? "Verbunden per Kabel" : n.wlan ? `Verbunden mit ${n.ssid || "WLAN"}` : n.ssid ? `${n.ssid} nicht erreichbar` : "Nicht verbunden";
+  $("#do-update").hidden = S.auto_update; $("#do-update").disabled = !!(u.searching || u.running);
+  $("#now-text").textContent = u.running ? `Version ${u.running} wird eingespielt` : u.searching ? "Sucht nach einer neuen Version, bis zu 5 Minuten" : u.checked && u.check ? `Zuletzt: ${u.check}` : "Sucht einmal nach einer neuen Version und spielt sie ein";
   $("#do-auto").setAttribute("aria-checked", String(S.auto_update));
   $("#do-ssh").setAttribute("aria-checked", String(S.ssh));
   $("#ssh-text").textContent = S.ssh ? `An, bis zum nächsten Neustart. Adresse ${S.net.host || S.net.ip}` : kiosk ? "Für die Fehlersuche vom Computer aus" : "Einschalten geht nur am Touchscreen";
   $("#rotate-text").textContent = S.screen.rotate ? `${S.screen.rotate}° gedreht` : "Nicht gedreht";
   if (kiosk && S.screen.rotate != null) window.webkit?.messageHandlers?.drehung?.postMessage(String(S.screen.rotate));
-  $("#update-text").textContent = [`Version ${S.version}`, S.auto_update && u.check, u.last, S.repeater && "Gilt für beide Pis"].filter(Boolean).join(". ");
+  $("#update-text").textContent = [`Version ${S.version}`, u.running ? `Version ${u.running} wird gerade eingespielt` : S.auto_update && u.check, u.last, S.repeater && "Gilt für beide Pis"].filter(Boolean).join(". ");
   if (changed("results", [j.kind, j.results, S.blinds.map(b => b.ip)])) $("#results").replaceChildren(...(j.kind.startsWith("internet") ? [] : j.results).map(r => {
     if (r.ssid) return el("div", { class: "row" }, el("div", { class: "t" }, el("b", {}, r.ssid), el("span", {}, `Signal ${r.signal} %`)),
       el("div", { class: "acts" }, el("button", { class: "primary", onclick: () => {

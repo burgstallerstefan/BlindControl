@@ -132,7 +132,7 @@ def keep_hotspot():
         return
     code, out, _ = nmcli("-t", "-f", "NAME", "connection", "show", "--active")
     if code == 0 and HOTSPOT not in out.split():
-        code, _, _ = nmcli("--wait", "30", "connection", "up", "id", HOTSPOT)
+        code, _, out = nmcli("--wait", "30", "connection", "up", "id", HOTSPOT)
     if code == 0:
         wlan[0] = "In Ordnung"
         return
@@ -141,7 +141,7 @@ def keep_hotspot():
             chip = f.read().strip()
     except OSError:
         chip = ""
-    wlan[0] = chip if chip not in ("", "bereit") else "Hotspot startet nicht"
+    wlan[0] = chip if chip not in ("", "bereit") else f"Hotspot startet nicht ({out[:120]})" if out else "Hotspot startet nicht"
 
 
 def radio_loop():

@@ -91,7 +91,7 @@ class Store:
 
     # Das Hotspot-Passwort liegt getrennt, damit es nie im Export landet
     def load_hotspot(self):
-        """{"passwort": ..., "quelle": "txt" | "zufall" | "app", "txt": zuletzt gelesene Vorgabe}"""
+        """{"passwort": ..., "quelle": "txt" | "standard" | "app" | frueher auch "zufall", "txt": zuletzt gelesene Vorgabe}"""
         try:
             with open(self.hotspot_path, encoding="utf-8") as f:
                 d = json.load(f)
@@ -99,8 +99,8 @@ class Store:
         except (OSError, ValueError):
             return {}
 
-    def save_hotspot(self, password):
-        self._secret(self.hotspot_path, self.load_hotspot() | {"passwort": password, "quelle": "app"})
+    def save_hotspot(self, password, source="app"):
+        self._secret(self.hotspot_path, self.load_hotspot() | {"passwort": password, "quelle": source})
 
     def save_internet(self, ssid, password):
         """Wird beim Systemstart von setup.py in ein Netzwerkprofil uebersetzt."""

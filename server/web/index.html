@@ -19,7 +19,7 @@
 <div id="page">
   <div id="offline" hidden>Keine Verbindung zum Main-Pi. Neuer Versuch läuft …</div>
   <div id="alarm" hidden>
-    <button id="alarm-bar" aria-expanded="false" aria-controls="alarm-list"><svg><use href="#i-alarm"/></svg><b id="alarm-text"></b><svg class="chev"><use href="#i-down"/></svg></button><button id="alarm-x" aria-label="Störung ausblenden"><svg><use href="#i-x"/></svg></button>
+    <button id="alarm-bar" aria-expanded="false" aria-controls="alarm-list"><svg><use href="#i-alarm"/></svg><b id="alarm-text"></b><svg class="chev"><use href="#i-down"/></svg></button><button id="alarm-x" aria-label="Meldung ausblenden"><svg><use href="#i-x"/></svg></button>
     <div id="alarm-list" hidden></div>
   </div>
   <main>
@@ -58,7 +58,7 @@
       <div id="pass-warn" class="note warn" hidden><span>Der Hotspot verwendet noch das vorgegebene Passwort. Bitte ändern, sobald alle Shellys verbunden sind.</span></div>
       <div id="results" class="list"></div>
 
-      <div id="faults" hidden><h2>Störungen</h2><div class="group"></div></div>
+      <div id="faults" hidden><h2>Meldungen</h2><div class="group"></div></div>
 
       <div class="group-head"><h2>Rollläden</h2><button id="do-add">Hinzufügen</button></div>
       <div class="group"><button class="item" id="do-home" hidden><span><b>Alle in Ausgangsposition</b><small>Fährt alle ganz auf, zum Beispiel vor dem Messen</small></span><svg><use href="#i-next"/></svg></button></div>
@@ -78,6 +78,7 @@
         <button class="item" id="do-touch" hidden><span><b>Touch einstellen</b><small>Wenn der Finger daneben trifft</small></span><svg><use href="#i-next"/></svg></button>
         <button class="item" id="do-net"><span><b>Internet</b><small id="net-text"></small></span><svg><use href="#i-next"/></svg></button>
         <button class="item" id="do-auto" role="switch"><span><b>Automatische Updates</b><small id="update-text"></small></span><i class="switch"></i></button>
+        <button class="item" id="do-update" hidden><span><b>Jetzt aktualisieren</b><small id="now-text"></small></span><svg><use href="#i-next"/></svg></button>
         <button class="item" id="do-pass"><span><b>Hotspot-Passwort</b><small>Ändert es auch auf allen Shellys</small></span><svg><use href="#i-next"/></svg></button>
       </div>
 

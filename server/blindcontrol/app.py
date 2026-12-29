@@ -195,6 +195,12 @@ async def onboard(request):
     return ok()
 
 
+@routes.get("/api/setup/password")
+async def current_password(request):
+    """Zum Verbinden eines Shellys von Hand. Steht genauso im Backup, das jeder im Heimnetz herunterladen kann."""
+    return ok(password=request.app[MGR].s.hotspot_password)
+
+
 @routes.post("/api/setup/password")
 async def password(request):
     m, new = request.app[MGR], (await body(request)).get("password")
@@ -388,6 +394,12 @@ async def touch_log(request):
 @routes.put("/api/auto-update")
 async def auto_update(request):
     request.app[MGR].set_auto_update((await body(request))["on"])
+    return ok()
+
+
+@routes.post("/api/update-now")
+async def update_now(request):
+    request.app[MGR].update_now()
     return ok()
 
 

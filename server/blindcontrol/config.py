@@ -3,6 +3,9 @@ import ipaddress
 import os
 
 
+STANDARD = "shellypass"  # Auslieferpasswort des Hotspots, bewusst oeffentlich, wie in setup.py
+
+
 class Settings:
     def __init__(self, env=os.environ):
         self.host = env.get("BC_HOST", "0.0.0.0")

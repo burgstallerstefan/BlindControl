@@ -92,9 +92,9 @@ Dann `http://localhost:8080` öffnen. Fünf vorhandene und zwei neue Shellys sin
 
 Es gibt keine Anmeldung: Wer im LAN oder im Hotspot ist, kann die Rollläden bedienen.
 
-Das Hotspot-Passwort steht nicht in diesem Repo, sondern nur auf dem Main-Pi und dem Repeater, der es vom Main-Pi bekommt. Ohne Vorgabe wird beim ersten Start ein zufälliges erzeugt. Sollen bereits eingerichtete Shellys den Hotspot wiederfinden, muss ihr bisheriges Passwort einmal in `blindcontrol.txt` unter `hotspot_passwort` stehen (oder beim Bauen in der Umgebungsvariable `HOTSPOT_PASSWORT`).
+Eine neue Installation verwendet das Auslieferpasswort des Hotspots (`STANDARD` in `server/blindcontrol/config.py` und `setup.py`). Es ist öffentlich: Wer in Reichweite ist, kommt damit in den Hotspot. Ein eigenes gibt man unter *Einstellungen → Hotspot-Passwort*, in `blindcontrol.txt` unter `hotspot_passwort` oder beim Bauen in der Umgebungsvariable `HOTSPOT_PASSWORT` an.
 
-**Ändern:** *Einstellungen → Hotspot-Passwort*. Das neue Passwort geht zuerst an alle Shellys, danach startet der Hotspot damit neu. Kommt ein Shelly nicht wieder, gilt das alte weiter. Alle Shellys müssen dabei eingeschaltet sein. Das Passwort aus der ersten Version steht noch in der Git-Historie und sollte deshalb nicht weiter verwendet werden.
+**Ändern:** *Einstellungen → Hotspot-Passwort*. Das neue Passwort geht zuerst an alle Shellys, danach startet der Hotspot damit neu. Kommt ein Shelly nicht wieder, gilt das alte weiter. Alle Shellys müssen dabei eingeschaltet sein.
 
 ## Entwicklung
 
