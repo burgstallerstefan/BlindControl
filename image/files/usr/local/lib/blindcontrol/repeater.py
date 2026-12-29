@@ -6,6 +6,7 @@ und fuehrt fuer ihn die wenigen WLAN-Befehle aus, die zum Einrichten neuer Shell
 """
 import json
 import os
+import socket
 import subprocess
 import sys
 import threading
@@ -20,9 +21,11 @@ RADIO = "funk0"
 HOTSPOT, SETUP = "blindcontrol-hotspot", "blindcontrol-setup"
 STATE = "/var/lib/blindcontrol/hotspot.json"
 PORT = 8011
+SUPPLICANT = "/run/wpa_supplicant/" + RADIO
 lock = threading.RLock()
 last_command = [-1000.0]
 version, wlan, answer = [""], [""], [{}]
+plain_auth = [True]  # False, wenn der WLAN-Chip die Umstellung nicht vertragen hat
 
 
 def nmcli(*args, timeout=60):
@@ -31,6 +34,51 @@ def nmcli(*args, timeout=60):
         return p.returncode, p.stdout, p.stderr.strip()
     except subprocess.TimeoutExpired:
         return 1, "", "WLAN antwortet nicht"
+
+
+def supplicant(*commands):
+    """Befehle an den WLAN-Dienst, eine Antwort je Befehl."""
+    own = f"/run/blindcontrol/wlan-{os.getpid()}-{threading.get_ident()}"
+    if os.path.exists(own):
+        os.remove(own)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as c:
+        c.settimeout(8)
+        c.bind(own)
+        try:
+            c.connect(SUPPLICANT)
+            out = []
+            for cmd in commands:
+                c.send(cmd.encode())
+                out.append(c.recv(8192).decode("utf-8", "replace").strip())
+            return out
+        finally:
+            os.remove(own)
+
+
+def one_auth():
+    """Laesst im Hotspot nur WPA2-PSK zu.
+
+    NetworkManager bietet immer auch PSK-SHA256 an. Broadcom-Chips kuendigen dann im Funk nur eines der beiden an,
+    waehrend der WLAN-Dienst beide bestaetigt: Handys und Shellys brechen die Anmeldung deshalb still ab.
+    """
+    if not plain_auth[0]:
+        return
+    try:
+        rows = [row.split("\t") for row in supplicant("LIST_NETWORKS")[0].splitlines()[1:]]
+        net = next((row[0] for row in rows if "[CURRENT]" in row[-1]), None)
+        if net is None or supplicant(f"GET_NETWORK {net} mode")[0] != "2" or \
+                "SHA256" not in supplicant(f"GET_NETWORK {net} key_mgmt")[0]:
+            return
+        done = supplicant(f"DISABLE_NETWORK {net}", f"SET_NETWORK {net} key_mgmt WPA-PSK", f"SELECT_NETWORK {net}")
+        for _ in range(20):
+            if "wpa_state=COMPLETED" in supplicant("STATUS")[0].splitlines():
+                return print("Hotspot: nur noch WPA2-PSK", flush=True)
+            time.sleep(0.5)
+        print(f"Hotspot: Umstellung auf WPA2-PSK nicht möglich {done}", flush=True)
+    except OSError as e:
+        return print(f"Hotspot: WLAN-Dienst antwortet nicht ({e})", flush=True)
+    plain_auth[0] = False  # lieber der Hotspot von vorher als keiner
+    nmcli("--wait", "30", "connection", "up", "id", HOTSPOT)
 
 
 def allowed(args):
@@ -77,6 +125,8 @@ class Handler(BaseHTTPRequestHandler):
         with lock:
             last_command[0] = time.monotonic()
             code, out, err = nmcli(*args, timeout=timeout)
+            if code == 0 and args[-4:] == ["connection", "up", "id", HOTSPOT]:
+                one_auth()
             last_command[0] = time.monotonic()
         self.reply(200, {"code": code, "out": out, "err": err})
 
@@ -134,6 +184,7 @@ def keep_hotspot():
     if code == 0 and HOTSPOT not in out.split():
         code, _, out = nmcli("--wait", "30", "connection", "up", "id", HOTSPOT)
     if code == 0:
+        one_auth()
         wlan[0] = "In Ordnung"
         return
     try:

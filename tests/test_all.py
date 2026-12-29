@@ -1438,6 +1438,56 @@ async def test_usb_start(world, tmp_path, monkeypatch):
         t.cancel()
 
 
+@pytest.mark.parametrize("works", [True, False])
+def test_hotspot_one_auth(tmp_path, monkeypatch, works):
+    """Der Hotspot bietet nur WPA2-PSK an. Vertraegt der Chip das nicht, bleibt der Hotspot von vorher."""
+    import socket
+    import threading
+    monkeypatch.syspath_prepend(os.path.dirname(load_script("diagnose").__file__))
+    u, seen, up = load_script("repeater"), [], []
+    net = {"mode": "2", "key_mgmt": "WPA-PSK WPA-PSK-SHA256", "on": True}
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    srv.bind(str(tmp_path / "funk0"))
+
+    def serve():
+        while True:
+            d, who = srv.recvfrom(4096)
+            c = d.decode().split(" ")
+            seen.append(c[0])
+            if c[0] == "LIST_NETWORKS":
+                a = "network id / ssid / bssid / flags\n0\tShellyAP\tany\t[CURRENT]\n"
+            elif c[0] == "GET_NETWORK":
+                a = net[c[2]]
+            elif c[0] == "SET_NETWORK":
+                a = "OK\n"
+                net[c[2]] = " ".join(c[3:])
+            elif c[0] == "STATUS":
+                a = "ssid=ShellyAP\nwpa_state=" + ("COMPLETED" if net["on"] else "SCANNING") + "\n"
+            else:
+                a, net["on"] = "OK\n", c[0] == "SELECT_NETWORK" and works
+            srv.sendto(a.encode(), who)
+    threading.Thread(target=serve, daemon=True).start()
+    os.makedirs("/run/blindcontrol", exist_ok=True)
+    monkeypatch.setattr(u, "SUPPLICANT", str(tmp_path / "funk0"))
+    monkeypatch.setattr(u.time, "sleep", lambda s: None)
+    monkeypatch.setattr(u, "nmcli", lambda *a, **k: up.append(a) or (0, "blindcontrol-hotspot\n", ""))
+    u.keep_hotspot()
+    assert net["key_mgmt"] == "WPA-PSK" and u.wlan[0] == "In Ordnung"
+    assert [c for c in seen if c in ("DISABLE_NETWORK", "SET_NETWORK", "SELECT_NETWORK")] == ["DISABLE_NETWORK", "SET_NETWORK", "SELECT_NETWORK"]
+    assert ("--wait", "30", "connection", "up", "id", "blindcontrol-hotspot") in up or works
+    n = seen.count("DISABLE_NETWORK")
+    net["key_mgmt"] = "WPA-PSK" if works else "WPA-PSK WPA-PSK-SHA256"
+    u.keep_hotspot()                                   # kein zweites Mal
+    assert seen.count("DISABLE_NETWORK") == n
+    net.update(mode="0", key_mgmt="WPA-PSK WPA-PSK-SHA256")
+    u.plain_auth[0] = True
+    u.keep_hotspot()                                   # gerade mit einem neuen Shelly verbunden: Finger weg
+    assert seen.count("DISABLE_NETWORK") == n
+    monkeypatch.setattr(u, "SUPPLICANT", str(tmp_path / "weg"))
+    u.keep_hotspot()                                   # Dienst fehlt: kein Absturz
+    assert u.wlan[0] == "In Ordnung" and not [f for f in os.listdir("/run/blindcontrol") if f.startswith("wlan-")]
+
+
 def test_firmware_message(monkeypatch):
     """Aufbau wie im Original vcgencmd von Raspberry Pi."""
     import struct
