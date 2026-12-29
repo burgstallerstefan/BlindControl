@@ -53,6 +53,7 @@ rm -f "$ROOT"/etc/systemd/network/{10-bc-hotspot,11-bc-internet}.link   # Reste 
 mkdir -p "$ROOT/opt/blindcontrol/a" "$ROOT/boot/firmware"
 ln -sfn a "$ROOT/opt/blindcontrol/aktuell"
 tar -c --exclude=__pycache__ --owner=0 --group=0 server | tar -x -C "$ROOT/opt/blindcontrol/a"
+image/programme.sh "$ROOT/opt/blindcontrol/a"
 [ -z "${VERSION:-}" ] || echo "__version__ = \"$VERSION\"" > "$ROOT/opt/blindcontrol/a/server/blindcontrol/__init__.py"
 cat > "$ROOT/etc/fstab" <<'F'
 LABEL=bc-stick / ext4 defaults,noatime 0 1

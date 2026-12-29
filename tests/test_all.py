@@ -1293,3 +1293,87 @@ async def test_ssh(world, tmp_path, monkeypatch):
             u.ssh("boese\nroot:x")
     finally:
         t.cancel()
+
+
+def test_repeater_update(tmp_path):
+    """Der Repeater holt sich die am Main-Pi laufende Version ueber das LAN-Kabel, eine kaputte nimmt er zurueck."""
+    import shutil
+    import socket
+    import subprocess
+    import urllib.error
+    import urllib.request
+
+    def free():
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            return s.getsockname()[1]
+    main_port, rep_port = free(), free()
+    main_app, root = tmp_path / "main", tmp_path / "rep"
+    app = root / "opt/blindcontrol"
+
+    def slot(path, version):
+        shutil.rmtree(path, ignore_errors=True)
+        shutil.copytree("server", path / "server", ignore=shutil.ignore_patterns("__pycache__"))
+        (path / "server/blindcontrol/__init__.py").write_text(f'__version__ = "{version}"\n')
+        subprocess.run(["image/programme.sh", str(path)], check=True)
+    slot(app / "a", "2.0.1")
+    os.symlink("a", app / "aktuell")
+    (root / "run/blindcontrol").mkdir(parents=True)
+    (root / "run/blindcontrol/rolle-repeater").touch()
+    runner = tmp_path / "runner.py"
+    runner.write_text(f"""import sys
+sys.path[:0] = ["{app}/aktuell/programme", "{app}/aktuell/server"]
+import repeater
+from blindcontrol import __version__
+repeater.version[0] = __version__
+repeater.ThreadingHTTPServer(("127.0.0.1", {rep_port}), repeater.Handler).serve_forever()
+""")
+    restart = tmp_path / "restart.sh"
+    restart.write_text(f"[ -f {tmp_path}/pid ] && kill $(cat {tmp_path}/pid) 2>/dev/null; sleep 0.3\n"
+                       f"{sys.executable} -B {runner} >> {tmp_path}/log 2>&1 &\necho $! > {tmp_path}/pid\n")
+    get = lambda url: json.load(urllib.request.urlopen(url, timeout=2))
+
+    def wait(url):
+        for _ in range(60):
+            try:
+                return get(url)["version"]
+            except OSError:
+                time.sleep(0.2)
+
+    def main_pi(version, breakage=""):
+        slot(main_app, version)
+        with open(main_app / "programme/repeater.py", "a") as f:
+            f.write(breakage)
+        p = subprocess.Popen([sys.executable, "-B", "-m", "blindcontrol"], env=os.environ | {
+            "PYTHONPATH": str(main_app / "server"), "BC_PORT": str(main_port), "BC_DATA": str(tmp_path / "data"),
+            "BC_SCAN_NETS": "127.0.9.0/30", "BC_APP_DIR": str(main_app), "BC_UPDATE_STATE": str(tmp_path / "status.json")})
+        assert wait(f"http://127.0.0.1:{main_port}/api/state") == version
+        return p
+
+    def update():
+        subprocess.run([sys.executable, "image/files/usr/local/lib/blindcontrol/update.py"], check=True, env=os.environ | {
+            "BC_ROOT": str(root), "BC_UPDATE_URL": f"http://127.0.0.1:{main_port}/api/paket", "BC_UPDATE_WAIT": "6",
+            "BC_UPDATE_SERVER": f"http://127.0.0.1:{rep_port}", "BC_UPDATE_RESTART": f"bash {restart}"})
+        return json.loads((root / "var/lib/blindcontrol-update/status.json").read_text())
+    running = lambda: wait(f"http://127.0.0.1:{rep_port}/api/state")
+    subprocess.run(["bash", str(restart)])
+    p = None
+    try:
+        assert running() == "2.0.1"
+        p = main_pi("2.0.2")
+        (tmp_path / "status.json").write_text('{"pending": {"to": "2.0.2", "back": "a"}}')
+        with pytest.raises(urllib.error.HTTPError):  # noch nicht bewaehrt
+            get(f"http://127.0.0.1:{main_port}/api/paket/version.json")
+        assert update().get("last") is None and running() == "2.0.1"
+        (tmp_path / "status.json").write_text("{}")
+        assert "2.0.2 eingespielt" in update()["last"] and running() == "2.0.2"
+        for version, bad in (("2.0.3", "\nraise SystemExit(1)\n"), ("2.0.4", "\nHandler.do_GET = lambda self: self.reply(500, {})\n")):
+            p.terminate(); p.wait()
+            p = main_pi(version, bad)
+            st = update()
+            assert version in st["bad"] and running() == "2.0.2", st
+        assert "wiederhergestellt" in st["last"]
+    finally:
+        if p:
+            p.terminate()
+        subprocess.run(["bash", "-c", f"kill $(cat {tmp_path}/pid)"])

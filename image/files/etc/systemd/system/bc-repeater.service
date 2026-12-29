@@ -10,7 +10,7 @@ StartLimitIntervalSec=0
 EnvironmentFile=/run/blindcontrol/env
 Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 StateDirectory=blindcontrol
-ExecStart=/usr/bin/python3 /usr/local/lib/blindcontrol/repeater.py
+ExecStart=/usr/bin/python3 /opt/blindcontrol/aktuell/programme/repeater.py
 ProtectHome=yes
 PrivateTmp=yes
 Restart=always

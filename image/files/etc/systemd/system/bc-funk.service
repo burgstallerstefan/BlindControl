@@ -3,7 +3,7 @@ Description=BlindControl WLAN
 After=bc-setup.service systemd-udev-trigger.service
 
 [Service]
-ExecStart=/usr/bin/python3 -u /usr/local/lib/blindcontrol/funk.py
+ExecStart=/usr/bin/python3 -u /opt/blindcontrol/aktuell/programme/funk.py
 
 [Install]
 WantedBy=multi-user.target

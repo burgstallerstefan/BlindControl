@@ -22,6 +22,7 @@ STATE = "/var/lib/blindcontrol/hotspot.json"
 PORT = 8011
 lock = threading.RLock()
 last_command = [-1000.0]
+version = [""]
 
 
 def nmcli(*args, timeout=60):
@@ -56,6 +57,9 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if self.client_address[0] == "127.0.0.1" and self.path == "/api/state":  # fuer update.py
+            return self.reply(200, {"version": version[0], "blinds": [],
+                                    "job": {"running": time.monotonic() - last_command[0] < 120}})
         if self.client_address[0] != MAIN or self.path != "/diagnose":
             return self.reply(403, {})
         self.reply(200, diagnose.collect())
@@ -142,7 +146,7 @@ def main():
     sys.path.insert(0, "/opt/blindcontrol/aktuell/server")
     from blindcontrol import __version__
     from blindcontrol.sysinfo import System
-    system, n = System(__version__), 0
+    system, n, version[0] = System(__version__), 0, __version__
     bridge()
     threading.Thread(target=ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever, daemon=True).start()
     while True:

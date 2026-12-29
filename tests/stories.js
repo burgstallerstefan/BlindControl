@@ -156,6 +156,8 @@ const JPG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwY
     const mid = await top(); await finger("touchStart", 398, 290); for (const y of [270, 240, 210]) { await finger("touchMove", 400, y); await wait(15); } await finger("touchEnd"); await wait(150);
     await finger("touchStart", 400, 205); await finger("touchEnd"); await wait(500);
     const low = await top(); if (mid < 50 || mid > 140 || low < mid + 50) throw Error(`Schieben mit Aussetzern: ${mid}, ${low}`);
+    await wait(400); await finger("touchStart", 400, 300); for (const y of [294, 288, 284]) await finger("touchMove", 400, y); await finger("touchEnd"); await wait(250); // kurzer Ansatz zum Schieben
+    if (await p.evaluate(() => trail.length) < 30) throw Error("Rohdaten fehlen");
     eq(await p.evaluate(() => wrong), 0, "Klick beim Schieben"); if (!await p.locator("#setup").isVisible() || await p.locator("dialog[open]").count()) throw Error("beim Schieben etwas geoeffnet");
     await c.close();
   });

@@ -134,11 +134,12 @@ function drawLock() {
     ...w.days.filter(d => d.date > S.clock.date).slice(0, 3).map(d => el("div", { class: "d" }, new Date(d.date + "T12:00").toLocaleDateString("de-AT", { weekday: "short" }), icon(d.icon), `${d.max}° / ${d.min}°`))] : []));
 }
 lock.addEventListener("click", lockOff); // erst beim Loslassen, damit der Tipp nichts darunter ausloest
+const trail = []; // Rohdaten der letzten Beruehrungen fuer die Diagnose
 /* Druckempfindliche Displays zittern, verlieren den Finger beim Wischen fuer Augenblicke und springen einzelne Male.
    Der Browser macht daraus falsche Klicks. Am Touchscreen entscheidet deshalb die App, was Tippen, Ziehen und Schieben ist.
    Bei gedrehtem Bildschirm liefert gedreht.html die Beruehrungen fertig umgerechnet. */
 if (kiosk) {
-  const LIFT = 90, NEAR = 20, JUMP = 80; // ms ohne Finger, die noch dazugehoeren; px bis zum Schieben; px, die nur ein Ausreisser springt
+  const LIFT = 120, NEAR = 20, JUMP = 80; // ms ohne Finger, die noch dazugehoeren; px bis zum Schieben; px, die nur ein Ausreisser springt
   let g = null, glide = 0, lifted = 0, slid = -1e4, lastTouch = -1e4;
   const fire = (t, type, x, y) => t.dispatchEvent(new (type === "click" ? MouseEvent : PointerEvent)(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: 1, isPrimary: true }));
   const box = t => { // was sich an dieser Stelle schieben laesst
@@ -156,7 +157,7 @@ if (kiosk) {
     if (!o) return;
     if (o.slide) { slid = performance.now(); if (o.end - o.at < 80) roll(o.box, Math.max(-60, Math.min(60, o.v * 16))); return; }
     fire(o.t, "pointerup", o.x, o.y);
-    if (o.far > NEAR || o.end - o.time > 1200) return;
+    if (o.far > NEAR || o.end - o.time > 1200 || (o.box && Math.abs(o.y - o.y0) > 12)) return; // zuletzt: ein kurzer Ansatz zum Schieben
     const t = o.t.isConnected ? o.t : document.elementFromPoint(o.x0, o.y0); // inzwischen neu gezeichnet
     if (!t || t.closest(":disabled")) return;
     t.closest("input")?.focus();
@@ -173,6 +174,7 @@ if (kiosk) {
   };
   const finger = (type, x, y) => {
     const now = performance.now();
+    if ($("#kbd").hidden) { trail.push([Math.round(now), type, Math.round(x), Math.round(y)].join(" ")); if (trail.length > 2500) trail.splice(0, 500); } // nie, was getippt wird
     if (type === "down") {
       clearTimeout(lifted);
       if (g && Math.hypot(x - g.x, y - g.y) < 150) { if (g.slide) { g.x = x; g.y = y; g.at = now; } else move(x, y, now); return; } // nur kurz verloren
@@ -544,7 +546,7 @@ $("#do-ssh").onclick = () => {
       el("p", { class: "muted" }, "Das Passwort wird nur jetzt gezeigt. Beim nächsten Einschalten gibt es ein neues.")].filter(Boolean), []);
   });
 };
-$("#usb-report").onclick = () => confirmBox("Diagnose auf USB-Stick", "Steck einen USB-Stick am Main-Pi an. Darauf kommen die Protokolle beider Pis für die Fehlersuche, ohne Passwörter.", "Speichern", () => { $("#page").scrollTo(0, 0); api("POST", "usb/report", {}); });
+$("#usb-report").onclick = () => confirmBox("Diagnose auf USB-Stick", "Steck einen USB-Stick am Main-Pi an. Darauf kommen die Protokolle beider Pis für die Fehlersuche, ohne Passwörter.", "Speichern", () => { $("#page").scrollTo(0, 0); api("PUT", "touch-log", { log: trail }).then(() => api("POST", "usb/report", {})); });
 $("#do-report").onclick = async () => {
   const b = $("#do-report"); b.disabled = true; toast("Diagnose wird gesammelt, das dauert bis zu einer Minute …");
   try {
@@ -658,7 +660,7 @@ function renderSetup() {
   $("#ssh-text").textContent = S.ssh ? `An, bis zum nächsten Neustart. Adresse ${S.net.host || S.net.ip}` : kiosk ? "Für die Fehlersuche vom Computer aus" : "Einschalten geht nur am Touchscreen";
   $("#rotate-text").textContent = S.screen.rotate ? `${S.screen.rotate}° gedreht` : "Nicht gedreht";
   if (kiosk && S.screen.rotate != null) window.webkit?.messageHandlers?.drehung?.postMessage(String(S.screen.rotate));
-  $("#update-text").textContent = [`Version ${S.version}`, S.auto_update && u.check, u.last].filter(Boolean).join(". ");
+  $("#update-text").textContent = [`Version ${S.version}`, S.auto_update && u.check, u.last, S.repeater && "Gilt für beide Pis"].filter(Boolean).join(". ");
   if (changed("results", [j.kind, j.results, S.blinds.map(b => b.ip)])) $("#results").replaceChildren(...j.results.map(r => {
     if (j.kind.startsWith("internet")) return el("div", { class: "row" }, el("div", { class: "t" }, el("b", {}, r.ssid), el("span", {}, `Signal ${r.signal} %${r.secured ? "" : ", ohne Passwort"}`)),
       el("div", { class: "acts" }, el("button", { class: "primary", onclick: () => {

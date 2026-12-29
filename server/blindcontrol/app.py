@@ -2,6 +2,7 @@
 import asyncio
 import os
 import base64
+import hashlib
 import json
 import re
 import tempfile
@@ -352,6 +353,29 @@ async def photo_remove(request):
     m = request.app[MGR]
     m.photos.remove(request.match_info["name"])
     m.notify()
+    return ok()
+
+
+@routes.get("/api/paket/{name}")
+async def package(request):
+    """Updates fuer den Repeater, gleich aufgebaut wie auf GitHub (siehe update.py)."""
+    data = await asyncio.to_thread(request.app[MGR].package)
+    if not data:
+        raise web.HTTPNotFound()
+    if request.match_info["name"] == "version.json":
+        return web.json_response({"version": __version__, "sha256": hashlib.sha256(data).hexdigest()})
+    if request.match_info["name"] == "blindcontrol-app.tar.gz":
+        return web.Response(body=data, content_type="application/gzip")
+    raise web.HTTPNotFound()
+
+
+@routes.put("/api/touch-log")
+async def touch_log(request):
+    """Rohdaten der letzten Beruehrungen, kommen mit in die Diagnose."""
+    d = (await body(request)).get("log")
+    if not isinstance(d, list) or len(d) > 3000:
+        raise ValueError("Ungültige Daten")
+    request.app[MGR].touch_log = [str(x)[:40] for x in d]
     return ok()
 
 

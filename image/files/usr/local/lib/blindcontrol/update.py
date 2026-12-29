@@ -22,8 +22,13 @@ APP = ROOT + "/opt/blindcontrol"
 LINK = APP + "/aktuell"
 STATE = ROOT + "/var/lib/blindcontrol-update/status.json"
 DATA = ROOT + "/var/lib/blindcontrol/blindcontrol.json"
-SOURCE = os.environ.get("BC_UPDATE_URL", "https://github.com/burgstallerstefan/BlindControl/releases/latest/download")
-SERVER = os.environ.get("BC_UPDATE_SERVER", "http://127.0.0.1")
+# Der Repeater hat kein Internet: Er holt sich die Version, die auf dem Main-Pi gerade laeuft, ueber das LAN-Kabel
+REPEATER = os.path.exists(ROOT + "/run/blindcontrol/rolle-repeater")
+SOURCE = os.environ.get("BC_UPDATE_URL") or (
+    f"http://{os.environ.get('BC_SERVER', '192.168.10.2')}/api/paket" if REPEATER else
+    "https://github.com/burgstallerstefan/BlindControl/releases/latest/download")
+SERVER = os.environ.get("BC_UPDATE_SERVER") or ("http://127.0.0.1:8011" if REPEATER else "http://127.0.0.1")
+SERVICE = "bc-repeater.service" if REPEATER else "blindcontrol.service"
 WAIT = float(os.environ.get("BC_UPDATE_WAIT", "120"))
 MAX_SIZE = 20 * 2**20
 
@@ -99,7 +104,7 @@ def healthy(version):
 
 
 def restart():
-    subprocess.run(os.environ.get("BC_UPDATE_RESTART", "systemctl restart blindcontrol.service").split(), check=False)
+    subprocess.run(os.environ.get("BC_UPDATE_RESTART", "systemctl restart " + SERVICE).split(), check=False)
 
 
 def busy():
@@ -120,6 +125,9 @@ def unpack(data, slot):
     # Laesst sich die Version ueberhaupt laden? Noch laeuft die alte ungestoert weiter.
     subprocess.run([sys.executable, "-c", "import blindcontrol.__main__"], check=True, timeout=120,
                    env={"PYTHONPATH": path + "/server", "PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"})
+    if REPEATER:
+        subprocess.run([sys.executable, "-c", "import repeater"], check=True, timeout=120,
+                       env={"PYTHONPATH": path + "/programme", "PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"})
     os.sync()
 
 

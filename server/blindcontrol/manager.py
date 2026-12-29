@@ -1,10 +1,12 @@
 """Rolllaeden: Zustand, Fahrbefehle, Zeitplaene und Einrichtung."""
 import asyncio
+import io
 import json
 import os
 import secrets
 import re
 import socket
+import tarfile
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -101,6 +103,7 @@ class Manager:
         self.system = System(__version__, os.path.dirname(store.path))
         self.main_info, self.repeater_info = self.system.read(), None
         self.photos = Photos(os.path.dirname(store.path))
+        self._package, self.touch_log = None, []
         self.ssh_pid = "/run/sshd.pid"
         self.usb_dir = os.path.join(os.path.dirname(store.path), "usb")
         self.weather = None
@@ -533,7 +536,8 @@ class Manager:
         os.makedirs(self.usb_dir, exist_ok=True)
         path = self.usb_dir + "/zustand.json"
         with open(path, "w", encoding="utf-8") as f:
-            json.dump({k: v for k, v in self.snapshot().items() if k not in ("location", "weather", "sun")}, f, indent=1, default=str)
+            json.dump({k: v for k, v in self.snapshot().items() if k not in ("location", "weather", "sun")} |
+                      {"touch": self.touch_log}, f, indent=1, default=str)
         try:
             await self._usb(order)
         finally:
@@ -981,6 +985,25 @@ class Manager:
         now, muted = time.monotonic(), self.store.settings["muted"]
         self.fault_seen = {k: self.fault_seen.get(k, now) for k in muted} | {k: now for k in self.faults() if k in muted}
         self.set_muted([k for k, t in self.fault_seen.items() if now - t > 86400], False)
+
+    def package(self):
+        """Die laufende Version als Paket fuer den Repeater, sobald sie sich hier bewaehrt hat."""
+        try:
+            with open(self.s.update_state, encoding="utf-8") as f:
+                if json.load(f).get("pending"):
+                    return None
+        except (OSError, ValueError, AttributeError):
+            pass
+        if not self.store.settings["auto_update"] or not os.path.isdir(self.s.app_dir + "/programme"):
+            return None
+        if not self._package:
+            out = io.BytesIO()
+            with tarfile.open(fileobj=out, mode="w:gz") as t:
+                for name in ("server", "programme"):
+                    t.add(os.path.join(os.path.realpath(self.s.app_dir), name), name,
+                          filter=lambda i: None if "__pycache__" in i.name else i)
+            self._package = out.getvalue()
+        return self._package
 
     def update_info(self):
         try:
