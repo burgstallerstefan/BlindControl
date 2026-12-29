@@ -83,8 +83,27 @@ async def test_found_device_is_left_alone_until_used(world):
     d = dev["127.0.8.6"]
     await job(m, c, "setup/scan")
     assert d.profile == "switch"
+    # Nicht angelegt: laesst sich nicht fahren und wird nicht umgestellt, es koennte ja die Lueftung sein
+    assert (await c.post("/api/setup/test", json={"ip": d.ip, "dir": "open"})).status == 400
+    assert d.profile == "switch" and d.state == "stopped"
+    # Anlegen antwortet erst, wenn er umgestellt ist
+    assert (await c.post("/api/setup/adopt", json={"ip": d.ip, "name": "A"})).status == 200
+    assert d.profile == "cover" and d.outputs == [False, False] and d.cfg["in_mode"] == "dual"
     assert (await c.post("/api/setup/test", json={"ip": d.ip, "dir": "open"})).status == 200
-    assert d.profile == "cover" and d.state == "opening"
+    assert d.state == "opening"
+
+
+async def test_not_adopted_if_conversion_fails(world):
+    m, c, dev = world
+    d, real = dev["127.0.8.6"], dev["127.0.8.6"].rpc
+
+    def refuse(method, p):
+        if method == "Shelly.SetProfile":
+            raise ValueError("geht nicht")
+        return real(method, p)
+    d.rpc = refuse
+    assert (await c.post("/api/setup/adopt", json={"ip": d.ip, "name": "A"})).status >= 400
+    assert m.store.blinds == [] and d.profile == "switch"
 
 
 async def test_reset_device_is_converted_again(world):

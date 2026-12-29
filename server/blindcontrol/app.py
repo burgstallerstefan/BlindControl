@@ -215,7 +215,10 @@ async def password(request):
 @routes.post("/api/setup/test")
 async def test(request):
     m, d = request.app[MGR], await body(request)
-    await m.shelly(m.s.check_ip(d["ip"])).nudge("open" if d.get("dir") == "open" else "close")
+    ip = m.s.check_ip(d["ip"])
+    if not any(b["ip"] == ip for b in m.store.blinds):  # koennte auch etwas anderes steuern, etwa eine Lueftung
+        raise ValueError("Bitte zuerst anlegen")
+    await m.shelly(ip).nudge("open" if d.get("dir") == "open" else "close")
     return ok()
 
 
@@ -228,7 +231,7 @@ async def home(request):
 @routes.post("/api/setup/adopt")
 async def adopt(request):
     m, d = request.app[MGR], await body(request)
-    b = m.add(str(d.get("name") or ""), d["ip"], d.get("up"), d.get("down"))
+    b = await m.adopt(str(d.get("name") or ""), d["ip"], d.get("up"), d.get("down"))
     return ok(id=b["id"])
 
 

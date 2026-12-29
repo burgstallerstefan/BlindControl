@@ -418,13 +418,23 @@ class Manager:
         return await self.for_many_calls(ids, [later(bid, n) for n, bid in enumerate(ids)])
 
     # ---------- Verwalten ----------
-    def add(self, name, ip, up=None, down=None, mac=""):
+    async def adopt(self, name, ip, up=None, down=None):
+        """Erst auf Rollladen umstellen, dann anlegen: Vorher gibt es in der App nichts, womit man ihn fahren koennte."""
+        ip = self.check_new(ip)
+        d = await self.shelly(ip).make_cover(clean_time(up), clean_time(down), setup=True)
+        return self.add(name, ip, up, down, d["mac"])
+
+    def check_new(self, ip, mac=""):
         ip = self.s.check_ip(ip)
         if ip in (self.s.hotspot_ip, self.net.get("ip")):
             raise ValueError(f"{ip} gehört dem {'Repeater' if ip == self.s.hotspot_ip else 'Main-Pi'}. Bitte dem Shelly eine andere Adresse geben")
         for b in self.store.blinds:
             if b["ip"] == ip or (mac and b["mac"] == mac):
                 raise ValueError(f"{ip} ist bereits als „{label(b)}“ angelegt")
+        return ip
+
+    def add(self, name, ip, up=None, down=None, mac=""):
+        ip = self.check_new(ip, mac)
         b = new_blind(name or f"Rollladen {ip.split('.')[-1]}", ip, up, down, mac)
         self.store.blinds.append(b)
         self.store.save()

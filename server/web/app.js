@@ -718,6 +718,11 @@ function testButtons(ip) {
 }
 /* Neuer Rollladen: kurz fahren, benennen, Zeiten messen */
 let awaiting = false;
+async function adopt(r) { // der Main-Pi antwortet erst, wenn der Shelly wirklich umgestellt ist
+  toast("Wird auf Rollladen eingestellt …");
+  const x = await api("POST", "setup/adopt", { ip: r.ip, name: r.name || "" });
+  if (x) { toast("Eingestellt"); whichWindow({ id: x.id, ip: r.ip, name: r.name || "" }); }
+}
 function whichWindow(b) {
   const [f, name] = field("Name des Fensters", { value: /^Rollladen \d+$/.test(b.name) ? "" : b.name, placeholder: "z. B. Küche", maxLength: 40 });
   const [ff, facing] = facingField(b), save = async () => {
@@ -810,8 +815,8 @@ function renderSetup() {
       } }, "Einrichten")));
     const mine = S.blinds.find(b => b.ip === r.ip);
     return el("div", { class: "row" }, el("div", { class: "t" }, el("b", {}, mine ? label(mine) : r.name || r.model || "Shelly"), el("span", {}, `${r.ip}, ${r.mac}`)),
-      el("div", { class: "acts" }, ...testButtons(r.ip), mine ? el("button", { disabled: true }, "Angelegt") :
-        el("button", { class: "primary", onclick: async () => { const x = await api("POST", "setup/adopt", { ip: r.ip, name: r.name || "" }); if (x) whichWindow({ id: x.id, ip: r.ip, name: r.name || "" }); } }, "Anlegen")));
+      el("div", { class: "acts" }, mine ? el("button", { disabled: true }, "Angelegt") :
+        el("button", { class: "primary", onclick: () => r.profile === "cover" ? adopt(r) : confirmBox("Steuert er einen Rollladen?", `„${r.name || r.model || "Shelly"}“ (${r.ip}) wird jetzt auf Rollladen umgestellt. Erst danach kannst du ihn fahren. Steuert er etwas anderes, zum Beispiel eine Lüftung, bitte abbrechen.`, "Ja, umstellen", () => adopt(r)) }, "Anlegen")));
   }));
   if (changed("manage", S.blinds.map(b => [b.id, b.name, b.ip, b.up, b.down, b.facing, b.sun, b.calibrated, b.online, b.profile, b.error]))) $("#manage").replaceChildren(...(S.blinds.length ? S.blinds.map(b =>
     choice(b.name, `${b.ip}, ${b.online === false || b.error ? status(b) : b.calibrated ? "eingemessen" : `hoch ${b.up} s, runter ${b.down} s`}${b.facing != null ? ", " + facingText(b.facing) : ""}`, () => editDialog(b))) : [el("p", { class: "item muted" }, "Noch keine angelegt.")]));

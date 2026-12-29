@@ -201,7 +201,7 @@ const JPG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwY
     await until(async () => (await blind("Büro")).up === 4.5, "Zeit"); eq((await blind("Bad")).up, 4, "Bad unveraendert");
   });
   await story("Shelly faellt aus: Leiste, ausgegraut, uebrige gehen weiter", async () => {
-    await call("POST", "setup/adopt", { ip: "127.0.8.12", name: "Keller" });
+    await call("POST", "import", { blinds: [{ ip: "127.0.8.12", name: "Keller" }] });
     await nav(touch, "home"); await touch.waitForSelector("#alarm:visible >> text=Keller"); await touch.click("#alarm-bar"); await touch.waitForSelector("#alarm-list >> text=Hat der Shelly Strom");
     await touch.locator(".card.gone", { hasText: "Keller" }).waitFor(); await touch.click("#alarm-bar"); 
     const quiet = touch.waitForResponse(r => r.url().endsWith("/api/all/open"), { timeout: 20000 }); await touch.click("[data-all=open]"); eq((await (await quiet).json()).failed.some(t => t.startsWith("Keller")), true, "gemeldet");
