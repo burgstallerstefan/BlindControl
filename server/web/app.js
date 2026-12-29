@@ -351,7 +351,7 @@ const word = list => { // Wortwahl nach Stufe
 const muted = a => S.muted.includes(a[2]), mute = (keys, on) => api("PUT", "muted", { keys, on });
 function openAlarm(on) { $("#alarm-list").hidden = !on; $("#alarm-bar").setAttribute("aria-expanded", String(on)); }
 function renderAlarm() {
-  const all = alarms(), shown = all.filter(a => !muted(a)), hidden = all.length - shown.length, list = [...shown, ...infos()], main = shown.length ? shown : list, seenNow = S.blinds.filter(b => b.online).length, n = S.blinds.length;
+  const all = alarms().sort((a, b) => (a[3] === "warn") - (b[3] === "warn")), shown = all.filter(a => !muted(a)), hidden = all.length - shown.length, list = [...shown, ...infos()], main = shown.length ? shown : list, seenNow = S.blinds.filter(b => b.online).length, n = S.blinds.length;
   $("#alarm").hidden = !list.length;
   $("#alarm").className = list.some(a => !a[3]) ? "" : list.some(a => a[3] === "warn") ? "warn" : "info";
   $("#alarm-x").hidden = !shown.length;
@@ -359,7 +359,7 @@ function renderAlarm() {
   $("#alarm-text").textContent = main.length === 1 ? `${main[0][0]}: ${main[0][1].split(". ")[0].replace(/\.$/, "")}` : `${word(main)}: ${[...new Set(main.map(a => a[0]))].join(", ")}`;
   if (changed("alarm", list)) $("#alarm-list").replaceChildren(...list.map(([t, d, key, level = "bad"]) => el("div", { class: "item" }, el("i", { class: "dot " + level }), el("span", {}, el("b", {}, t), el("small", {}, d)), key && el("button", { onclick: () => mute([key], true) }, "Ausblenden"))));
   $("nav [data-view=setup]").classList.toggle("fault", hidden > 0);
-  $("#faults").hidden = !all.length;
+  $("#faults").hidden = !all.length; $("#do-faults").hidden = !hidden;
   if (changed("faults", [all, S.muted])) $("#faults .group").replaceChildren(...all.map(a => el("div", { class: "item" }, el("i", { class: "dot " + (a[3] || "bad") }), el("span", {}, el("b", {}, a[0]), el("small", {}, a[1])),
     el("button", { onclick: () => mute([a[2]], !muted(a)) }, muted(a) ? "Wieder anzeigen" : "Ausblenden"))));
   const line = (state, t, d) => el("div", { class: "item" }, el("i", { class: "dot " + state }), el("span", {}, el("b", {}, t), el("small", {}, d)));
@@ -604,6 +604,7 @@ $("#do-add").onclick = $("#empty-add").onclick = addDialog;
 $("#do-home").onclick = () => confirmBox("Alle in Ausgangsposition", "Alle eingerichteten Rollläden fahren nacheinander versetzt ganz auf, bis zum Anschlag. Das dauert bis zu zwei Minuten. Anhalten geht jederzeit mit Stopp auf der Seite Rollläden. Bitte nur starten, wenn nichts im Weg ist.", "Alle auffahren", async () => {
   const r = await api("POST", "setup/home", {}); if (r && !r.failed.length) toast("Alle fahren auf");
 });
+$("#do-faults").onclick = async () => { if (await mute(S.muted, false)) { $("#page").scrollTo(0, 0); openAlarm(true); } };
 $("#do-update").onclick = () => api("POST", "update-now", {});
 $("#do-auto").onclick = () => api("PUT", "auto-update", { on: !S.auto_update });
 async function placeDialog(then) {

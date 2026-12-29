@@ -210,7 +210,7 @@ const JPG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwY
     await touch.waitForSelector("nav .fault"); await nav(touch, "setup"); await touch.locator("#faults .item", { hasText: "Keller" }).waitFor();
     eq(await touch.evaluate(() => [...document.querySelectorAll("nav button")].every(b => b.scrollWidth <= b.clientWidth)), true, "Leiste passt");
     if (OUT) await touch.screenshot({ path: `${OUT}/ausgeblendet.png` });
-    await touch.click("#faults >> text=Wieder anzeigen"); await touch.waitForSelector("#alarm:visible >> text=Keller"); if (OUT) await touch.screenshot({ path: `${OUT}/balken.png` }); await nav(touch, "home");
+    await touch.click("#do-faults"); await touch.waitForSelector("#alarm-list:visible >> text=Keller"); await touch.waitForSelector("#do-faults", { state: "hidden" }); await touch.click("#alarm-bar"); if (OUT) await touch.screenshot({ path: `${OUT}/balken.png` }); await nav(touch, "home");
     await call("DELETE", "blinds/" + (await blind("Keller")).id); await touch.waitForSelector("#alarm", { state: "hidden" });
   });
   await story("Sperrbildschirm: Tipp weckt nur auf", async () => {
