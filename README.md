@@ -39,7 +39,7 @@ Am Touchscreen oder im Browser unter `http://192.168.10.2` (im Heimnetz auch `ht
 
 Danach geht es immer gleich weiter: **Kurz runter** tippen und schauen, welcher Rollladen sich bewegt, **Namen eingeben**, **Zeiten messen**. Beim Messen fährt der Rollladen einmal ganz hoch, runter und wieder hoch, und du tippst jeweils genau dann, wenn er am Anschlag steht.
 
-**Rollladen-Modus:** Sobald ein Shelly angelegt ist, und noch einmal vor jeder Bedienung, prüft BlindControl den Modus und stellt ihn bei Bedarf selbst um (der Shelly startet dabei neu). Erst in diesem Modus verriegelt das Gerät beide Richtungen und stoppt auch ohne Main-Pi. Geräte, die nur gefunden, aber nicht angelegt sind, bleiben unverändert. Ausnahme: „Kurz hoch“ und „Kurz runter“ stellen ebenfalls um.
+**Rollladen-Modus:** Sobald ein Shelly angelegt ist, und noch einmal vor jeder Bedienung, prüft BlindControl den Modus und stellt ihn bei Bedarf selbst um (der Shelly startet dabei neu). Erst in diesem Modus verriegelt das Gerät beide Richtungen und stoppt auch ohne Main-Pi. Geräte, die nur gefunden, aber nicht angelegt sind, bleiben unverändert. Antwortet unter der Adresse ein anderer Shelly, wird er weder umgestellt noch gefahren.
 
 „Alle“ und Zeitpläne starten die Motoren im Abstand von 0,4 Sekunden, damit nicht alle Anlaufströme zusammenfallen. Stopp wirkt sofort auf alle.
 
@@ -63,7 +63,7 @@ Ohne Internet muss die Uhr nach einem Stromausfall unter „Zeitpläne“ gestel
 
 **Logo beim Hochfahren:** `server/web/logo.png` (PNG mit 8 Bit je Farbe, am besten 880 Pixel breit) kommt mit den Updates auf den Main-Pi. Alle Fassungen des Logos liegen in `logo/`.
 
-Unter *Einstellungen → Raspberry Pis* stehen für beide Pis Temperatur, Stromversorgung, Version, Laufzeit, freier Speicher, RAM und IP-Adresse. Ab 80 °C und bei Unterspannung erscheint eine Störung.
+Unter *Einstellungen → Raspberry Pis* stehen für beide Pis Temperatur, Stromversorgung, Version, Laufzeit, freier Speicher, RAM und IP-Adresse. Ab 75 °C und bei Unterspannung erscheint eine Warnung.
 
 ## Backup
 
@@ -73,7 +73,7 @@ Unter *Einstellungen → Raspberry Pis* stehen für beide Pis Temperatur, Stromv
 
 Der Main-Pi verbindet sich mit seinem eingebauten WLAN mit dem Heimnetz: *Einstellungen → Internet*.
 
-Jeder Push auf `main` läuft durch die Tests und wird danach von GitHub Actions als neue Version veröffentlicht. Der Main-Pi sieht alle fünf Minuten nach und spielt sie sofort ein, außer es fährt gerade ein Rollladen. Dabei gibt es zwei Plätze (A/B): Die neue Version kommt in den freien Platz. Startet sie nicht sauber, läuft automatisch die vorige weiter. Der Repeater behält die bei der Installation aufgespielte Version. Abschalten: *Einstellungen → Automatische Updates*.
+Jeder Push auf `main` läuft durch die Tests und wird danach von GitHub Actions als neue Version veröffentlicht. Der Main-Pi sieht alle fünf Minuten nach und spielt sie sofort ein, außer es fährt gerade ein Rollladen. Dabei gibt es zwei Plätze (A/B): Die neue Version kommt in den freien Platz. Startet sie nicht sauber, läuft automatisch die vorige weiter. Der Repeater bekommt dieselbe Version danach über das LAN-Kabel vom Main-Pi. Abschalten: *Einstellungen → Automatische Updates*.
 
 Aktualisiert wird die Anwendung, nicht das Linux darunter. Dafür den Installer neu ausführen; die Einstellungen bleiben erhalten.
 
