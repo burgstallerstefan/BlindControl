@@ -1618,3 +1618,80 @@ def test_random_password_becomes_standard(tmp_path):
     assert make() == "0123456789abcdef"
     store.blinds.clear()
     assert make() == STANDARD and store.load_hotspot()["quelle"] == "standard"
+
+
+MOVES = [("position", {"pos": 0}), ("open", {}), ("close", {}), ("measure", {"dir": "open"}), ("measure", {"dir": "close"})]
+
+
+async def test_never_drives_outside_cover_mode(world):
+    """Sicherheit: Kein Weg faehrt den Motor, bevor der Shelly im Rollladen-Modus ist. Nur dort sperrt er beide Richtungen."""
+    m, c, dev = world
+    devs = list(dev.values())[:4]
+    m.store.blinds.clear()
+    blinds = [m.add(f"T{i}", d.ip, 20, 20) for i, d in enumerate(devs)]
+    ready = lambda d, b: d.profile == "cover" and m.rt[b["id"]].online and m.rt[b["id"]].profile == "cover" and "convert" not in b
+    await until(lambda: all(ready(d, b) and not b.get("sync") for d, b in zip(devs, blinds)))
+    runs = []
+
+    def watch(d):  # merkt sich den Modus bei jeder Bewegung
+        run = d.run
+        d.run = lambda state, secs: (runs.append((d.ip, d.profile)), run(state, secs))
+    for d in devs:
+        watch(d)
+
+    def reset(d):  # Werksreset im Betrieb: Die App haelt ihn im ersten Moment noch fuer einen Rollladen
+        d.profile, d.state = "switch", "stopped"
+        d.outputs[:] = [True, False]
+        d.calls.clear()
+
+    def check(d, what):
+        assert not any(n == "Switch.Set" and p["on"] for n, p in d.calls), what  # schaltet nie einen Ausgang einzeln ein
+        assert d.outputs == [False, False] and {x[1] for x in runs} <= {"cover"}, what
+
+    async def single(d, b, ways):
+        for url, data in ways:
+            reset(d)
+            await c.post(url, json=data)
+            await until(lambda: ready(d, b), 15)
+            check(d, url)
+            await c.post(f"/api/blinds/{b['id']}/stop", json={})
+    ways = [[(f"/api/blinds/{b['id']}/{p}", x) for p, x in MOVES] + [("/api/setup/test", {"ip": d.ip, "dir": x}) for x in ("open", "close")]
+            for d, b in zip(devs, blinds)]
+    await asyncio.gather(*(single(d, b, w[i::4]) for i, (d, b, w) in enumerate(zip(devs, blinds, ways))))
+    for url in ("/api/all/open", "/api/all/close", "/api/setup/home"):
+        for d in devs:
+            reset(d)
+        await c.post(url, json={})
+        await until(lambda: all(ready(d, b) for d, b in zip(devs, blinds)), 15)
+        for d in devs:
+            check(d, url)
+        await c.post("/api/all/stop", json={})
+    runs.clear()  # umgestellt faehrt jeder wieder ganz normal
+    await c.post("/api/all/close", json={})
+    await until(lambda: set(runs) == {(d.ip, "cover") for d in devs}, 15)
+
+
+async def test_failed_conversion_never_drives(world):
+    """Laesst sich der Shelly nicht umstellen, faehrt er auch nicht."""
+    m, c, dev = world
+    d = dev["127.0.8.6"]
+    b = m.add("A", d.ip, 20, 20)
+    await until(lambda: m.rt[b["id"]].online and m.rt[b["id"]].profile == "cover" and not b.get("sync"))
+    real, runs = d.rpc, []
+
+    def refuse(method, p):
+        if method == "Shelly.SetProfile":
+            raise ValueError("geht nicht")
+        return real(method, p)
+    d.rpc, d.run = refuse, lambda *a: runs.append(a)
+    d.profile, d.state, m.rt[b["id"]].profile = "switch", "stopped", None
+    for url, data in [(f"/api/blinds/{b['id']}/{p}", x) for p, x in MOVES] + [("/api/setup/test", {"ip": d.ip, "dir": "open"})]:
+        assert (await c.post(url, json=data)).status >= 400, url
+    assert d.profile == "switch" and not runs
+
+
+def test_no_single_output_is_ever_switched_on():
+    """Im ganzen Programm gibt es Switch.Set nur zum Ausschalten."""
+    from pathlib import Path
+    code = "".join(p.read_text() for p in Path("server/blindcontrol").glob("*.py") if p.name != "sim.py")
+    assert code.count("Switch.") == 1 and '"Switch.Set", {"id": ch, "on": False}' in code
