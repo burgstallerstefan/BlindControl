@@ -331,6 +331,18 @@ class Manager:
             self._apply(b, r, await sh.rpc("Cover.GetStatus", {"id": 0}))
         self.notify()
 
+    async def home(self, bid):
+        """Ausgangsposition: ganz auf bis zum Anschlag, auch wenn die Fahrzeiten noch nicht stimmen. Stellt nie um."""
+        b, r = self.get(bid), self.rt[bid]
+        if not r.online:
+            raise ShellyError("nicht erreichbar")
+        if r.profile != "cover" or b.get("convert"):
+            raise ValueError("noch nicht als Rollladen eingerichtet")
+        if r.calibrated:
+            return await self.move(bid, "open")
+        await self.measure(bid, "open")
+        r.measure = None
+
     async def measured(self, bid):
         """Rollladen ist am Anschlag: anhalten und Sekunden zurueckgeben."""
         r = self.rt[self.get(bid)["id"]]

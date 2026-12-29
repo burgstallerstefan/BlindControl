@@ -112,6 +112,10 @@ const JPG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwY
     await phone.locator("#dlg .primary").click(); const s = await until(async () => { const s = await state(); return s.schedules.length === 2 && s; }, "gespeichert"), p = s.schedules.find(x => x.when === "sun"); eq([p.pos, p.after, p.all], [25, 100, true], "Plan");
     await phone.locator(".plan", { hasText: "sobald die Sonne aufs Fenster scheint, danach öffnen" }).locator(".edit").click(); eq(await phone.locator("#dlg .chips >> nth=1 >> .on").textContent(), "Öffnen", "beim Bearbeiten"); await phone.click("#dlg >> text=Löschen"); await until(async () => (await state()).schedules.length === 1, "geloescht");
   });
+  await story("Alle in Ausgangsposition: fahren auf, lassen sich stoppen", async () => {
+    await nav(touch, "setup"); await touch.click("#do-home"); await touch.click("#dlg >> text=Alle auffahren"); await until(async () => (await state()).blinds.filter(x => x.online).every(x => x.state === "opening" || x.pos === 100), "alle fahren");
+    await nav(touch, "home"); await call("POST", "all/stop", {}); await until(async () => (await state()).blinds.every(x => x.state !== "opening"), "gestoppt"); await touch.waitForTimeout(2500);
+  });
   await story("Zeitplan nach Himmelsrichtung: alle Fenster im Sueden und Osten", async () => {
     const all = (await state()).blinds, id = n => all.find(x => x.name === n).id, [ne, w] = all.filter(x => x.name !== "Büro"); await call("PATCH", "blinds/" + ne.id, { facing: 45 }); await call("PATCH", "blinds/" + w.id, { facing: 270 }); await phone.waitForTimeout(400);
     await phone.click("#plan-new"); const dir = t => phone.locator("#dlg .dirs button", { hasText: new RegExp(`^${t}$`) }).click(), on = async () => (await phone.locator("#dlg .dirs .on").allTextContents()).sort().join();

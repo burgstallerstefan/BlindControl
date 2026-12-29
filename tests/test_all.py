@@ -1468,3 +1468,22 @@ async def test_repeater_hot(world):
     for temp, hot in ((69, False), (70, True), (66, True), (64, False)):
         m.set_repeater_info({"temp": temp, "hot": False}, "192.168.10.3")
         assert m.repeater_info["hot"] is hot
+
+
+async def test_home(world):
+    """Alle ganz auf bis zum Anschlag, auch mit viel zu kurzer Fahrzeit. Nicht Erreichbare werden gemeldet, nichts umgestellt."""
+    m, c, dev = world
+    d = dev["127.0.8.2"]
+    d.real, d.up = 0, 4
+    a, gone = m.add("A", d.ip, 1, 1), m.add("Weg", "127.0.8.99", 1, 1)
+    await until(lambda: m.rt[a["id"]].online and not a.get("sync") and m.rt[gone["id"]].online is False)
+    r = await (await c.post("/api/setup/home", json={})).json()
+    assert r["failed"] == ["Weg: nicht erreichbar"] and d.state == "opening" and d.cfg["maxtime_open"] > 100
+    await asyncio.sleep(3)
+    assert d.state == "opening"                             # die eingestellte 1 s haelt ihn nicht auf
+    await c.post("/api/all/stop", json={})
+    await until(lambda: d.cfg["maxtime_open"] == 1.1)       # danach gelten wieder die eingestellten Zeiten
+    m.rt[a["id"]].profile = "switch"
+    with pytest.raises(ValueError, match="noch nicht"):
+        await m.home(a["id"])
+    assert "Shelly.SetProfile" not in [x[0] for x in d.calls]

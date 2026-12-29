@@ -585,6 +585,9 @@ function addDialog() {
     choice("Shelly ist schon im Netz", "Sucht alle verbundenen Geräte", go("setup/scan")))], []);
 }
 $("#do-add").onclick = $("#empty-add").onclick = addDialog;
+$("#do-home").onclick = () => confirmBox("Alle in Ausgangsposition", "Alle eingerichteten Rollläden fahren nacheinander versetzt ganz auf, bis zum Anschlag. Das dauert bis zu zwei Minuten. Anhalten geht jederzeit mit Stopp auf der Seite Rollläden. Bitte nur starten, wenn nichts im Weg ist.", "Alle auffahren", async () => {
+  const r = await api("POST", "setup/home", {}); if (r && !r.failed.length) toast("Alle fahren auf");
+});
 $("#do-auto").onclick = () => api("PUT", "auto-update", { on: !S.auto_update });
 async function placeDialog(then) {
   const first = await api("GET", "places");
@@ -751,6 +754,7 @@ function measureDialog(b) {
   draw();
 }
 function renderSetup() {
+  $("#do-home").hidden = !S.blinds.length;
   const j = S.job;
   if (awaiting && !j.running && j.kind === "onboard") {
     awaiting = false;

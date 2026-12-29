@@ -213,6 +213,12 @@ async def test(request):
     return ok()
 
 
+@routes.post("/api/setup/home")
+async def home(request):
+    m = request.app[MGR]
+    return ok(failed=await m.drive_many([b["id"] for b in m.store.blinds], m.home))
+
+
 @routes.post("/api/setup/adopt")
 async def adopt(request):
     m, d = request.app[MGR], await body(request)
