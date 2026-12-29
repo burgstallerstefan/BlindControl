@@ -1389,6 +1389,72 @@ async def test_ssh(world, tmp_path, monkeypatch):
         t.cancel()
 
 
+async def test_usb_start(world, tmp_path, monkeypatch):
+    """Freischalten des 3B: nur einmal in die config.txt, Neustart, danach Pruefung im Chip."""
+    m, c, _ = world
+    u, calls, otp = load_script("usb"), [], ["1020000a"]
+    u.DIR, u.CONFIG = m.usb_dir, str(tmp_path / "config.txt")
+    (tmp_path / "config.txt").write_text("[pi3]\ndtoverlay=x\n[all]\n")
+    monkeypatch.setattr(u, "firmware", lambda cmd: f"16:00280000\n17:{otp[0]}\n18:{otp[0]}\n")
+    monkeypatch.setattr(u.subprocess, "run", lambda cmd, **kw: calls.append(cmd))
+
+    async def helper():
+        while True:
+            if (tmp_path / "usb/auftrag").exists():
+                u.main()
+            await asyncio.sleep(0.05)
+    t = asyncio.create_task(helper())
+    try:
+        for _ in range(2):
+            j = await job(m, c, "usb/start")
+            assert not j["error"] and "startet gleich neu" in j["text"], j
+        assert len(calls) == 2 and calls[0][-1] == "reboot"
+        text = (tmp_path / "config.txt").read_text()
+        assert text.startswith("[pi3]\ndtoverlay=x\n[all]\n") and text.endswith("[all]\nprogram_usb_boot_mode=1\n")
+        assert text.count("program_usb") == 1 and not (tmp_path / "config.txt.neu").exists()
+        mark = tmp_path / "usb/freischalten"
+        assert mark.exists()
+        m.start_job("usb", m.job_usb_start_result)  # nach dem Neustart, Chip noch gesperrt
+        await until(lambda: not m.job["running"])
+        assert "nicht geklappt" in m.job["error"] and not mark.exists()
+        mark.write_text("")
+        otp[0] = "3020000a"
+        m.start_job("usb", m.job_usb_start_result)
+        await until(lambda: not m.job["running"])
+        assert not m.job["error"] and m.job["text"].startswith("Freigeschaltet")
+        assert "nichts zu tun" in (await job(m, c, "usb/start"))["text"] and len(calls) == 2
+        otp[0] = "?"
+        assert "nicht auslesen" in (await job(m, c, "usb/start"))["error"]
+        b = m.add("Küche", "127.0.8.2", 21, 19)
+        m.rt[b["id"]].state = "opening"
+        assert "stehen" in (await job(m, c, "usb/start"))["error"] and len(calls) == 2
+        m.rt[b["id"]].state = "stopped"
+
+        def old(order):
+            raise u.Problem("Unbekannter Auftrag")
+        monkeypatch.setattr(u, "work", old)
+        assert "neu installieren" in (await job(m, c, "usb/start"))["error"]
+    finally:
+        t.cancel()
+
+
+def test_firmware_message(monkeypatch):
+    """Aufbau wie im Original vcgencmd von Raspberry Pi."""
+    import struct
+    u, seen = load_script("usb"), []
+
+    def ioctl(fd, nr, buf):
+        seen.append((nr, bytes(buf)))
+        buf[24:24 + 13] = b"17:3020000a\n\0"
+    monkeypatch.setattr(u.os, "open", lambda *a: 99)
+    monkeypatch.setattr(u.os, "close", lambda fd: None)
+    monkeypatch.setattr(u.fcntl, "ioctl", ioctl)
+    assert u.usb_start() is True
+    nr, buf = seen[0]
+    assert nr == 0xC0086400 and len(buf) == 4 * (4096 // 4 + 7)
+    assert struct.unpack("=6I", buf[:24]) == (len(buf), 0, 0x30080, 4100, 0, 0) and buf[24:33] == b"otp_dump\0"
+
+
 def test_repeater_update(tmp_path):
     """Der Repeater holt sich die am Main-Pi laufende Version ueber das LAN-Kabel, eine kaputte nimmt er zurueck."""
     import shutil

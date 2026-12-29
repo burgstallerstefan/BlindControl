@@ -742,6 +742,7 @@ $("#do-rotate").onclick = () => {
 };
 $("#usb-save").onclick = () => confirmBox("Auf USB-Stick sichern", "Steck einen USB-Stick am Main-Pi an (FAT32 oder exFAT, vorhandene Dateien bleiben). Mit dem Installer-Stick steht das Backup bei der nächsten Installation gleich zur Auswahl.", "Sichern", () => { $("#page").scrollTo(0, 0); api("POST", "usb/save", {}); });
 $("#usb-load").onclick = () => confirmBox("Vom USB-Stick wiederherstellen", "Alle Rollläden, Zeitpläne, Fotos und Einstellungen werden durch das Backup auf dem Stick am Main-Pi ersetzt.", "Wiederherstellen", () => { $("#page").scrollTo(0, 0); api("POST", "usb/restore", {}); });
+$("#usb-start").onclick = () => confirmBox("Start vom USB-Stick freischalten", "Gilt für den Pi, in dem diese SD-Karte gerade steckt. Er startet dafür einmal neu. Danach steht hier, ob es geklappt hat.", "Freischalten", () => { $("#page").scrollTo(0, 0); api("POST", "usb/start", {}); });
 $("#do-ssh").onclick = () => {
   if (S.ssh) return api("PUT", "ssh", { on: false }).then(d => d && toast("Fernzugriff ist aus"));
   if (!kiosk) return toast("Einschalten geht nur am Touchscreen");
@@ -872,7 +873,8 @@ function renderSetup() {
   $("#job").hidden = (!j.text && !j.error) || (j.kind.startsWith("internet") && !!netBox?.isConnected);
   $("#job").classList.toggle("err", !!j.error); $("#job .spin").hidden = !j.running;
   $("#job-text").textContent = j.error || j.text;
-  for (const b of ["#do-add", "#do-net", "#do-pass", "#usb-save", "#usb-load", "#usb-report"]) $(b).disabled = j.running;
+  for (const b of ["#do-add", "#do-net", "#do-pass", "#usb-save", "#usb-load", "#usb-report", "#usb-start"]) $(b).disabled = j.running;
+  $("#usb-start").hidden = !/3 Model B Rev/.test(S.system.main?.model || "");  // der 3B+ kann es ab Werk
   $("#pass-warn").hidden = S.password_changed;
   $("#place-text").textContent = S.location ? `${S.location.name}, Sonne heute ${S.sun.rise} bis ${S.sun.set}` : "Für Zeitpläne nach Sonnenauf- und -untergang";
   const n = S.net, u = S.update;

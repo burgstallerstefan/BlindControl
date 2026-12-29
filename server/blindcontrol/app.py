@@ -338,7 +338,7 @@ async def restore(request):
 @routes.post("/api/usb/{action}")
 async def usb(request):
     m = request.app[MGR]
-    jobs = {"save": m.job_usb_save, "restore": m.job_usb_restore, "report": m.job_usb_report}
+    jobs = {"save": m.job_usb_save, "restore": m.job_usb_restore, "report": m.job_usb_report, "start": m.job_usb_start}
     if request.match_info["action"] not in jobs:
         raise ValueError("Unbekannter Befehl")
     m.start_job("usb", jobs[request.match_info["action"]])

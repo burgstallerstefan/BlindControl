@@ -1,9 +1,11 @@
 #!/usr/bin/python3
 """Kopiert das Backup auf den angesteckten USB-Stick oder von dort (als root, gestartet von bc-usb.path)."""
+import fcntl
 import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -12,6 +14,7 @@ import diagnose
 
 DIR = os.environ.get("BC_USB_DIR", "/var/lib/blindcontrol/usb")
 MNT = "/run/bc-usb"
+CONFIG = "/boot/firmware/config.txt"
 MAX = 200 * 2**20
 
 
@@ -118,7 +121,55 @@ def ssh(password):
         subprocess.run(["passwd", "-l", "pi"], check=True, capture_output=True)
 
 
+def firmware(command):
+    """Fragt die Firmware des Raspberry Pi, wie das Programm vcgencmd."""
+    size = 4096
+    buf = bytearray(struct.pack("=6I", 28 + size, 0, 0x00030080, size + 4, 0, 0) + command.encode().ljust(size, b"\0") + bytes(4))
+    fd = os.open("/dev/vcio", os.O_RDONLY)
+    try:
+        fcntl.ioctl(fd, 0xC0006400 | struct.calcsize("P") << 16, buf)
+    finally:
+        os.close(fd)
+    return bytes(buf[24:24 + size]).split(b"\0")[0].decode("ascii", "replace")
+
+
+def usb_start():
+    """Startet dieser Pi vom USB-Stick? Steht im Chip und bleibt dort fuer immer."""
+    try:
+        m = re.search(r"^17:([0-9a-f]{8})\s*$", firmware("otp_dump"), re.M)
+    except OSError as e:
+        print(repr(e), file=sys.stderr)
+        m = None
+    if not m:
+        raise Problem("Die Freischaltung lässt sich auf diesem Pi nicht auslesen")
+    return bool(int(m[1], 16) & 1 << 29)
+
+
+def allow_usb_start():
+    """Der 3B ohne Plus lernt den Start vom Stick beim naechsten Einschalten durch diese Zeile."""
+    if usb_start():
+        return
+    line = "program_usb_boot_mode=1"
+    with open(CONFIG, encoding="utf-8") as f:
+        text = f.read()
+    if not text.rstrip().endswith("[all]\n" + line):
+        with open(CONFIG + ".neu", "w", encoding="utf-8") as f:
+            f.write(text.rstrip() + f"\n\n[all]\n{line}\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(CONFIG + ".neu", CONFIG)
+        os.sync()
+
+
 def work(order):
+    if order == "usbstart":
+        return allow_usb_start()
+    if order == "usbstart?":
+        if not usb_start():
+            raise Problem("gesperrt")
+        return
+    if order == "neustart":
+        return subprocess.run(["systemctl", "--no-block", "reboot"], check=True, capture_output=True)
     if order.split(" ")[0] == "ssh":
         return ssh(order[4:])
     if order == "diagnose":  # zum Herunterladen, ohne Stick
@@ -151,7 +202,7 @@ def main():
         result = str(e)
     except (OSError, subprocess.CalledProcessError) as e:
         print(type(e).__name__ if order.startswith("ssh") else repr(e), file=sys.stderr)
-        result = "Das hat nicht geklappt" if order.startswith(("ssh", "diagnose")) else "Der USB-Stick wurde abgezogen oder ist defekt"
+        result = "Das hat nicht geklappt" if order.startswith(("ssh", "diagnose", "usbstart", "neustart")) else "Der USB-Stick wurde abgezogen oder ist defekt"
     tmp = DIR + "/ergebnis.neu"
     if os.path.lexists(tmp):
         os.remove(tmp)

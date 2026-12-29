@@ -14,10 +14,10 @@ const call = (m, p, d) => fetch(U + "/api/" + p, { method: m, headers: { "Conten
     fenster: ["setup", "#manage .item >> nth=1"], messen: ["setup", "#manage .item >> nth=0", "#dlg >> text=Zeiten messen"], uebernehmen: ["setup", "#manage .item >> nth=0", "#dlg >> text=Zeiten übernehmen"],
     loeschen: ["setup", "#manage .item >> nth=0", "#dlg >> text=Löschen"], hinzufuegen: ["setup", "#do-add"], neuer: ["setup", "#do-add", "text=Neuer Shelly"],
     plan_zeit: ["plans", "#plan-new"], plan_aufgang: ["plans", "#plan-new", "#dlg .seg >> text=Aufgang", "#dlg >> text=Nicht früher als"], plan_sonne: ["plans", "#plan-new", "#dlg .seg >> text=Sonne am Fenster", "#dlg >> text=Nicht früher als"],
-    ort: ["setup", "#do-place"], sperre: ["setup", "#do-screen"], drehen: ["setup", "#do-rotate"], internet: ["setup", "#do-net"], passwort: ["setup", "#do-pass"], usb: ["setup", "#usb-save"], usb_laden: ["setup", "#usb-load"], diagnose: ["setup", "#usb-report"], ssh: ["setup", "#do-ssh"], heim: ["setup", "#do-home"],
+    ort: ["setup", "#do-place"], sperre: ["setup", "#do-screen"], drehen: ["setup", "#do-rotate"], internet: ["setup", "#do-net"], passwort: ["setup", "#do-pass"], usb: ["setup", "#usb-save"], usb_laden: ["setup", "#usb-load"], diagnose: ["setup", "#usb-report"], freischalten: ["setup", "#usb-start"], ssh: ["setup", "#do-ssh"], heim: ["setup", "#do-home"],
   };
   await Promise.all([[360, 640, 0], [390, 844, 0], [1024, 600, 1], [800, 480, 1], [480, 800, 1], [600, 1024, 1]].map(async ([w, h, kiosk]) => {
-    const p = await b.newPage({ viewport: { width: w, height: h } }); p.setDefaultTimeout(5000); p.on("pageerror", e => { bad++; console.log("JS-Fehler", e.message); });
+    const p = await b.newPage({ viewport: { width: w, height: h } }); p.setDefaultTimeout(5000); await p.addInitScript(() => { const f = JSON.parse; JSON.parse = (...a) => { const d = f(...a); if (d?.system?.main) d.system.main.model = "Raspberry Pi 3 Model B Rev 1.2"; return d; }; }); p.on("pageerror", e => { bad++; console.log("JS-Fehler", e.message); });
     for (const [n, [view, ...steps]] of Object.entries(D)) if (kiosk || n !== "ssh") try { // SSH geht nur am Touchscreen einzuschalten
       await p.goto(U + (kiosk ? "/?kiosk=1" : "/")); await p.waitForSelector("#time:not(:text('--:--'))"); await p.click(`nav [data-view=${view}]`); for (const s of steps) await p.click(s); await p.waitForTimeout(150);
       const f = await p.evaluate(open => {

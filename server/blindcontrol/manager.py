@@ -128,6 +128,7 @@ class Manager:
         self._package, self.touch_log = None, []
         self.ssh_pid = "/run/sshd.pid"
         self.usb_dir = os.path.join(os.path.dirname(store.path), "usb")
+        self.usb_lock = asyncio.Lock()
         self.weather = None
         self.weather_try = 0
         self.calendars = cal.clean_subs(store.load_calendars())
@@ -152,6 +153,8 @@ class Manager:
         self.weather_task = asyncio.create_task(self._weather_loop())
         self.cal_task = asyncio.create_task(self._cal_loop())
         self.system_task = asyncio.create_task(self._system_loop())
+        if os.path.exists(self.usb_dir + "/freischalten"):
+            self.start_job("usb", self.job_usb_start_result)
 
     def _import_file(self):
         """Liste von der Boot-Partition, nur solange noch nichts angelegt ist."""
@@ -574,6 +577,10 @@ class Manager:
         return new["hotspot"]
 
     async def _usb(self, order):
+        async with self.usb_lock:
+            await self._usb_order(order)
+
+    async def _usb_order(self, order):
         """bc-usb.service (root) haengt den Stick ein, kopiert und schreibt das Ergebnis."""
         d = self.usb_dir
         for name in ("ergebnis", "auftrag"):
@@ -632,6 +639,41 @@ class Manager:
         self.say("Sammle die Diagnose von beiden Pis und schreibe sie auf den USB-Stick …")
         await self.diagnose("report")
         self.say("Diagnose gespeichert. Du kannst den Stick jetzt abziehen")
+
+    async def job_usb_start(self):
+        """Schaltet beim 3B ohne Plus den Start vom USB-Stick frei. Wirksam wird das beim Neustart."""
+        if any(r.state in MOVING for r in self.rt.values()):
+            raise ValueError("Bitte warten, bis alle Rollläden stehen")
+        os.makedirs(self.usb_dir, exist_ok=True)
+        self.say("Prüfe diesen Pi …")
+        if await self._usb_start():
+            return self.say("Dieser Pi startet schon vom USB-Stick. Es ist nichts zu tun")
+        await self._usb("usbstart")
+        with open(self.usb_dir + "/freischalten", "w", encoding="utf-8") as f:
+            f.flush()
+            os.fsync(f.fileno())
+        self.say("Der Pi startet gleich neu. Danach steht hier, ob es geklappt hat")
+        await asyncio.sleep(4)
+        await self._usb("neustart")
+
+    async def _usb_start(self):
+        try:
+            await self._usb("usbstart?")
+            return True
+        except ValueError as e:
+            if str(e) == "Unbekannter Auftrag":  # Karte von einem Image, das diesen Dienst noch fest eingebaut hatte
+                raise ValueError("Diese SD-Karte ist zu alt dafür. Bitte zuerst mit dem aktuellen Image neu installieren") from None
+            if str(e) != "gesperrt":
+                raise
+            return False
+
+    async def job_usb_start_result(self):
+        """Nach dem Neustart: Hat es geklappt?"""
+        os.remove(self.usb_dir + "/freischalten")
+        self.say("Prüfe die Freischaltung …")
+        if not await self._usb_start():
+            raise ValueError("Die Freischaltung hat nicht geklappt. Bitte noch einmal versuchen")
+        self.say("Freigeschaltet. Dieser Pi startet jetzt auch vom USB-Stick")
 
     async def job_usb_restore(self):
         self.say("Lese das Backup vom USB-Stick …")
