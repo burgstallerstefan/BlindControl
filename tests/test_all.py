@@ -1714,3 +1714,212 @@ def test_no_single_output_is_ever_switched_on():
     from pathlib import Path
     code = "".join(p.read_text() for p in Path("server/blindcontrol").glob("*.py") if p.name != "sim.py")
     assert code.count("Switch.") == 1 and '"Switch.Set", {"id": ch, "on": False}' in code
+
+
+# ---------- Kalender ----------
+def ics(*events, head=""):
+    return "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n" + head + "".join(
+        "BEGIN:VEVENT\r\n" + "\r\n".join(e) + "\r\nEND:VEVENT\r\n" for e in events) + "END:VCALENDAR\r\n"
+
+
+def entries(*events, today="2026-12-29", days=60):
+    from datetime import date
+    from blindcontrol.cal import expand, read_events
+    return [(e["date"][5:], e["from"], e["to"], e["title"]) for e in expand(read_events(ics(*events))[1], date.fromisoformat(today), days)]
+
+
+@pytest.fixture
+def vienna(monkeypatch):
+    import time
+    monkeypatch.setenv("TZ", "Europe/Vienna")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+def test_calendar_times_and_zones(vienna):
+    assert entries(["DTSTART:20261230T080000Z", "DTEND:20261230T090000Z", "SUMMARY:Zahnarzt\\, Dr. M\\nzweite Zeile"]) == [("12-30", "09:00", "10:00", "Zahnarzt, Dr. M zweite Zeile")]
+    assert entries(["DTSTART;TZID=America/New_York:20261230T080000", "DURATION:PT1H30M", "SUMMARY:NY"]) == [("12-30", "14:00", "15:30", "NY")]
+    assert entries(['DTSTART;TZID="W. Europe Standard Time":20261230T080000', "DTEND;TZID=W. Europe Standard Time:20261230T083000", "SUMMARY:Outlook"]) == [("12-30", "08:00", "08:30", "Outlook")]
+    assert entries(["DTSTART;TZID=Gibt/Es/Nicht:20261230T080000", "SUMMARY:X"]) == [("12-30", "08:00", "", "X")]
+    assert entries(["DTSTART;VALUE=DATE:20261231", "DTEND;VALUE=DATE:20270102", "SUMMARY:Urlaub"]) == [("12-31", "", "", "Urlaub"), ("01-01", "", "", "Urlaub")]
+    assert entries(["DTSTART;VALUE=DATE:20261231"]) == [("12-31", "", "", "Termin")]
+    # ueber Mitternacht, laeuft schon, und genau bis Mitternacht
+    assert entries(["DTSTART:20261228T200000", "DTEND:20261230T100000", "SUMMARY:Reise"]) == [("12-29", "", "", "Reise"), ("12-30", "", "10:00", "Reise")]
+    assert entries(["DTSTART:20261230T200000", "DTEND:20261231T000000", "SUMMARY:Party"]) == [("12-30", "20:00", "", "Party")]
+    # gefaltete Zeilen, Erinnerung im Termin, abgesagt, unbrauchbar
+    assert entries(["DTSTART:20261230T080000", "SUMMARY:Sehr lan", " ger Name", "BEGIN:VALARM", "SUMMARY:Alarm", "DTSTART:20270101T000000", "END:VALARM"]) == [("12-30", "08:00", "", "Sehr langer Name")]
+    assert entries(["DTSTART:20261230T080000", "STATUS:CANCELLED", "SUMMARY:X"]) == []
+    assert entries(["DTSTART:Unsinn", "SUMMARY:X"], ["SUMMARY:ohne Beginn"], ["DTSTART:20261230T080000", "RRULE:FREQ=QUATSCH", "SUMMARY:Y"]) == [("12-30", "08:00", "", "Y")]
+
+
+def test_calendar_series(vienna):
+    # Ein kaputter Termin laesst die anderen gelten
+    assert entries(["DTSTART:00010101T000000Z", "RRULE:FREQ=DAILY;COUNT=999999999", "SUMMARY:X"], ["DTSTART:20261230T080000", "SUMMARY:Y", "DURATION:P99999999999D"], ["DTSTART:20261230T090000", "SUMMARY:Z"])[-1] == ("12-30", "09:00", "", "Z")
+    # Sommerzeit: 18 Uhr bleibt 18 Uhr
+    got = entries(["DTSTART;TZID=Europe/Vienna:20260105T180000", "DTEND;TZID=Europe/Vienna:20260105T190000", "RRULE:FREQ=WEEKLY", "SUMMARY:Yoga"], today="2026-03-20", days=14)
+    assert [x[:3] for x in got] == [("03-23", "18:00", "19:00"), ("03-30", "18:00", "19:00")]
+    # ausgefallen, verschoben, abgesagt
+    serie = ["UID:a", "DTSTART;TZID=Europe/Vienna:20261201T180000", "RRULE:FREQ=WEEKLY;BYDAY=TU", "EXDATE;TZID=Europe/Vienna:20270105T180000", "SUMMARY:Chor"]
+    moved = ["UID:a", "RECURRENCE-ID:20270112T170000Z", "DTSTART;TZID=Europe/Vienna:20270113T190000", "SUMMARY:Chor neu"]
+    off = ["UID:a", "RECURRENCE-ID;TZID=Europe/Vienna:20270119T180000", "DTSTART;TZID=Europe/Vienna:20270119T180000", "STATUS:CANCELLED"]
+    assert entries(serie, moved, off, days=30) == [("12-29", "18:00", "", "Chor"), ("01-13", "19:00", "", "Chor neu"), ("01-26", "18:00", "", "Chor")]
+    assert entries(["DTSTART;VALUE=DATE:19800229", "RRULE:FREQ=YEARLY", "SUMMARY:Geburtstag"], today="2028-02-01") == [("02-29", "", "", "Geburtstag")]
+    assert entries(["DTSTART;VALUE=DATE:19800130", "RRULE:FREQ=YEARLY", "SUMMARY:G"]) == [("01-30", "", "", "G")]
+    assert entries(["DTSTART:20261130T100000", "RRULE:FREQ=MONTHLY;BYDAY=-1MO;COUNT=2", "SUMMARY:M"]) == []
+    assert entries(["DTSTART:20261130T100000", "RRULE:FREQ=MONTHLY;BYDAY=-1MO;UNTIL=20270125", "SUMMARY:M"]) == [("01-25", "10:00", "", "M")]
+    assert entries(["DTSTART:20261230T100000", "RDATE:20270102T100000,20270103T100000", "SUMMARY:R"]) == [("12-30", "10:00", "", "R"), ("01-02", "10:00", "", "R"), ("01-03", "10:00", "", "R")]
+
+
+SECRET = "geheimer-link-4711"
+
+
+@pytest.fixture
+async def calserver():
+    """Webserver mit ICS-Datei und einem CalDAV wie bei iCloud oder Nextcloud."""
+    import base64
+    from datetime import datetime, timedelta
+    from aiohttp import web
+    state = {"fail": 0, "auth": []}
+    day = (datetime.now() + timedelta(days=1)).strftime("%Y%m%d")
+    text = ics([f"DTSTART:{day}T100000", f"DTEND:{day}T110000", "SUMMARY:Termin A"], head="X-WR-CALNAME:Familie\r\n")
+    multi = lambda *r: web.Response(status=207, content_type="application/xml", text='<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">' + "".join(
+        f"<d:response><d:href>{h}</d:href><d:propstat><d:prop>{p}</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>" for h, p in r) + "</d:multistatus>")
+
+    async def handle(request):
+        path, state["last"] = request.path, request
+        if state["fail"]:
+            return web.Response(status=state["fail"])
+        if path == f"/{SECRET}/basic.ics" and request.method == "GET":
+            return web.Response(text=text, content_type="text/calendar")
+        if path == "/seite":
+            return web.Response(text="<html>Anmelden</html>", content_type="text/html")
+        if path == "/um":
+            raise web.HTTPFound(f"/{SECRET}/basic.ics")
+        if path == "/fremd":
+            raise web.HTTPFound(f"http://127.0.8.2/relay/0?turn=on")
+        if path == "/kreis":
+            raise web.HTTPFound("/kreis")
+        if path.startswith("/dav") or path == "/.well-known/caldav":
+            if request.headers.get("Authorization") != "Basic " + base64.b64encode("jö:pass wort".encode()).decode():
+                return web.Response(status=401)
+            if path == "/.well-known/caldav":
+                raise web.HTTPMovedPermanently("/dav/")
+            if path == "/dav/datei.ics":
+                return web.Response(text=text) if request.method == "GET" else web.Response(status=405)
+            if request.method == "PROPFIND":
+                assert b"propfind" in await request.read()
+                if path == "/dav/":
+                    return multi(("/dav/", "<d:current-user-principal><d:href>/dav/ich/</d:href></d:current-user-principal>"))
+                if path == "/dav/ich/":
+                    return multi((path, "<c:calendar-home-set><d:href>/dav/ich/kal/</d:href></c:calendar-home-set>"))
+                cal_ = '<d:resourcetype><d:collection/><c:calendar/></d:resourcetype><d:displayname>{}</d:displayname><c:supported-calendar-component-set><c:comp name="{}"/></c:supported-calendar-component-set>'
+                if path == "/dav/ich/kal/":
+                    return multi((path, "<d:resourcetype><d:collection/></d:resourcetype>"), (path + "a/", cal_.format("Privat", "VEVENT")),
+                                 (path + "b/", cal_.format("Arbeit", "VEVENT")), (path + "todo/", cal_.format("Aufgaben", "VTODO")))
+                if path == "/dav/ich/kal/a/":
+                    return multi((path, cal_.format("Privat", "VEVENT")))
+            if request.method == "REPORT" and path in ("/dav/ich/kal/a/", "/dav/ich/kal/b/"):
+                assert b"time-range" in await request.read() and request.headers["Depth"] == "1"
+                return multi((path + "1.ics", f"<c:calendar-data>{ics([f'DTSTART:{day}T1{ord(path[-2]) - 97}0000', 'SUMMARY:Aus ' + path[-2] + ' &amp; mehr'])}</c:calendar-data>"))
+        return web.Response(status=404)
+    server = TestServer(app := web.Application())
+    app.router.add_route("*", "/{x:.*}", handle)
+    await server.start_server()
+    state["url"] = f"http://127.0.0.1:{server.port}"
+    yield state
+    await server.close()
+
+
+async def add_cal(c, url, user="", password=""):
+    r = await c.post("/api/calendars", json={"url": url, "user": user, "password": password})
+    d = await r.json()
+    return d.get("name") if r.status == 200 else d["error"]
+
+
+async def shown(c):
+    return [(e["from"], e["title"], e["cal"]) for e in (await (await c.get("/api/calendar")).json())["entries"]]
+
+
+async def test_subscribe_ics(world, calserver, capsys, tmp_path):
+    m, c, _ = world
+    url = f"{calserver['url']}/{SECRET}/basic.ics"
+    assert await add_cal(c, "  " + url + " ") == "Familie"
+    assert await shown(c) == [("10:00", "Termin A", 0)]
+    assert "schon" in await add_cal(c, url)
+    # Die geheime Adresse verlaesst den Main-Pi nie: weder Zustand noch Diagnose noch Protokoll noch Einstellungsdatei
+    calserver["fail"] = 500
+    m.cal_data[m.calendars[0]["id"]]["next"] = 0
+    await until(lambda: m._cal_state(m.calendars[0])["error"])
+    st = json.dumps(await (await c.get("/api/state")).json())
+    assert SECRET not in st and "Fehler 500" in st and SECRET not in capsys.readouterr().out
+    assert SECRET not in (tmp_path / "blindcontrol.json").read_text() if (tmp_path / "blindcontrol.json").exists() else True
+    assert (tmp_path / "kalender.json").stat().st_mode & 0o77 == 0
+    assert await shown(c) == [("10:00", "Termin A", 0)]  # der letzte Stand bleibt
+    calserver["fail"] = 0
+    m.cal_data[m.calendars[0]["id"]]["next"] = 0
+    await until(lambda: not m._cal_state(m.calendars[0])["error"])
+    # Neustart: Abo ist noch da
+    again = Manager(m.s, Store(str(tmp_path)), None)
+    assert again.calendars == m.calendars
+    cid = m.calendars[0]["id"]
+    assert (await c.delete("/api/calendars/" + cid, json={})).status == 200 and (await c.delete("/api/calendars/" + cid, json={})).status == 404
+    assert await shown(c) == [] and Store(str(tmp_path)).load_calendars() == []
+
+
+async def test_subscribe_caldav(world, calserver):
+    m, c, _ = world
+    u = calserver["url"]
+    assert await add_cal(c, u + "/dav/", "jö", "falsch") == "Benutzername oder Passwort stimmt nicht"
+    for url in ("/dav/", "", "/dav/ich/", "/dav/ich/kal/a/"):  # Einstieg, nur der Rechnername, Benutzer, einzelner Kalender
+        name = await add_cal(c, u + url, "jö", "pass wort")
+        both = url != "/dav/ich/kal/a/"
+        assert name == ("Privat und 1 weitere" if both else "Privat"), url
+        assert await shown(c) == [("10:00", "Aus a & mehr", 0)] + [("11:00", "Aus b & mehr", 0)] * both
+        assert (await c.delete("/api/calendars/" + m.calendars[0]["id"], json={})).status == 200
+    assert await add_cal(c, u + "/dav/datei.ics", "jö", "pass wort") == "Familie"  # einfache Datei mit Anmeldung
+
+
+async def test_calendar_errors(world, calserver):
+    m, c, dev = world
+    u = calserver["url"]
+    for url, want in (("", "keine gültige"), ("ftp://x.at/a", "keine gültige"), ("http://a b.at", "keine gültige"), ("hallo", "keine gültige"),
+                      (u + "/fehlt", "gibt es keinen"), (u + "/seite", "kein Kalender"), (u + "/kreis", "zu oft"),
+                      ("http://127.0.0.1:1/x", "nicht erreichbar"), (u + "/dav/", "Anmeldung")):
+        assert want in await add_cal(c, url), url
+    assert "Privatadresse" in await add_cal(c, "https://calendar.google.com/x", "ich", "pw")
+    # Ein fremder Kalender darf nicht auf Geraete im Heimnetz umleiten
+    dev["127.0.8.2"].calls.clear()
+    assert "Heimnetz" in await add_cal(c, u.replace("127.0.0.1", "localhost") + "/fremd") and m.calendars == []
+    assert await add_cal(c, u + "/um") == "Familie"
+    assert await add_cal(c, "webcal://127.0.0.1:1/x") == "Der Kalender ist nicht erreichbar"
+
+
+def test_calendar_password_stays_with_provider():
+    from blindcontrol.cal import clean_url, same_owner
+    assert same_owner("https://caldav.icloud.com/", "https://p42-caldav.icloud.com:443/1/")
+    assert not same_owner("https://caldav.icloud.com/", "http://p42-caldav.icloud.com/1/")
+    assert not same_owner("https://caldav.icloud.com/", "https://evil.com/") and not same_owner("https://192.168.8.5/", "https://10.1.8.5/")
+    assert not same_owner("https://a.at/", "http://a.at/") and clean_url("webcal://a.at/x") == "https://a.at/x" and clean_url("caldav.icloud.com") == "https://caldav.icloud.com"
+
+
+async def test_calendar_backup(world, calserver, tmp_path):
+    import zipfile
+    m, c, _ = world
+    url = f"{calserver['url']}/{SECRET}/basic.ics"
+    await add_cal(c, url)
+    path = str(tmp_path / "b.zip")
+    m.backup(path)
+    await c.delete("/api/calendars/" + m.calendars[0]["id"], json={})
+    await m.restore(path)
+    assert [x["url"] for x in m.calendars] == [url]
+    await until(lambda: m.calendar_entries())
+    # Ein Backup aus der Zeit vor dem Kalender laesst die Abos stehen
+    old = str(tmp_path / "alt.zip")
+    with zipfile.ZipFile(path) as a, zipfile.ZipFile(old, "w") as b:
+        d = json.loads(a.read("einstellungen.json"))
+        del d["kalender"]
+        b.writestr("einstellungen.json", json.dumps(d))
+    await m.restore(old)
+    assert len(m.calendars) == 1

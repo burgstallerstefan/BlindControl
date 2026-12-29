@@ -87,7 +87,7 @@ function drawKeyboard() {
 function openKeyboard(i) {
   if (!kiosk || i?.tagName !== "INPUT" || i.type === "file" || (i === target && !$("#kbd").hidden)) return;
   target?.classList.remove("typing"); i.classList.add("typing");
-  target = i; signs = false; form.classList.add("kbd-open"); shift = !target.value && target.type === "text" && target.inputMode !== "decimal";
+  target = i; signs = false; form.classList.add("kbd-open"); shift = !target.value && target.type === "text" && !target.inputMode;
   form.append($("#kbd")); $("#kbd").hidden = false; drawKeyboard();
   target.scrollIntoView({ block: "start" });
 }
@@ -96,26 +96,31 @@ const secs = i => parseFloat(String(i.value).replace(",", ".")) || undefined;
 
 /* ---------- Navigation ---------- */
 function show(v) {
-  for (const s of ["home", "plans", "setup"]) $("#" + s).hidden = s !== v;
+  for (const s of ["home", "plans", "cal", "setup"]) $("#" + s).hidden = s !== v;
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.view === v));
   $("#page").scrollTo(0, 0);
 }
 document.querySelectorAll("[data-view]").forEach(b => b.onclick = () => show(b.dataset.view));
 
 /* ---------- Sperrbildschirm (nur am Touchscreen) ---------- */
-const lock = $("#lock"), MODES = { both: "Fotos und Wetter im Wechsel", photos: "Nur Fotos", weather: "Nur Wetter", clock: "Nur Uhr", black: "Bildschirm schwarz" };
-let touched = Date.now(), photoNo = -1, photoT, photoTurn = false;
-/* Abwechselnd: ein Foto mit kleiner Uhr, dann die grosse Uhr mit Wetter, dann das naechste Foto */
+const lock = $("#lock"), MODES = { both: "Alles im Wechsel", photos: "Nur Fotos", weather: "Nur Wetter", calendar: "Nur Kalender", clock: "Nur Uhr", black: "Bildschirm schwarz" };
+let touched = Date.now(), photoNo = -1, photoT, turn = "", slideNo = 0;
+/* Abwechselnd: ein Foto mit kleiner Uhr, die grosse Uhr mit Wetter, die naechsten Termine, dann das naechste Foto */
 function nextSlide() {
   clearTimeout(photoT);
   const m = S.screen.mode, list = ["both", "photos"].includes(m) && S.sun.sky !== "night" ? S.photos : [];
-  photoTurn = list.length > 0 && (m === "photos" || !photoTurn);
-  photoT = setTimeout(nextSlide, photoTurn ? 20000 : 12000);
+  const kinds = [list.length && "photo", (m !== "photos" || !list.length) && m !== "calendar" && "clock", ["both", "calendar"].includes(m) && upcoming().length && "cal"].filter(Boolean);
+  turn = kinds[(kinds.indexOf(turn) + 1) % kinds.length] || "clock";
+  slideNo++;
+  photoT = setTimeout(nextSlide, turn === "photo" ? 20000 : turn === "cal" ? 15000 : 12000);
   const [a, b] = [...lock.querySelectorAll(".slide")].sort((x, y) => x.classList.contains("on") - y.classList.contains("on"));
-  if (!photoTurn) { a.classList.remove("on"); b.classList.remove("on"); lock.classList.remove("photo"); return; }
+  lock.classList.toggle("cal", turn === "cal");
+  if (turn === "cal") drawLockCal();
+  if (turn !== "photo") { a.classList.remove("on"); b.classList.remove("on"); lock.classList.remove("photo"); return; }
   photoNo = (photoNo + 1) % list.length;
-  const img = new Image();
+  const img = new Image(), no = ++slideNo;
   img.onload = () => {
+    if (no !== slideNo || lock.hidden) return; // zu spaet geladen, inzwischen ist etwas anderes dran
     // Selbst gezeichnet in Bildschirmgroesse: Der Grafikchip des Pi zeigt grosse Bilder sonst mitunter nur schwarz
     const w = innerWidth, h = innerHeight, iw = img.naturalWidth, ih = img.naturalHeight, tall = iw < ih && w > h, soft = { willReadFrequently: true };
     const back = $("canvas", a).getContext("2d", soft), pic = $(".pic", a), k = tall ? Math.min(w / iw, h / ih) : Math.max(w / iw, h / ih);
@@ -129,7 +134,7 @@ function nextSlide() {
 }
 function lockOn() {
   if (!lock.hidden || !S) return;
-  dlg.close(); show("home"); lock.hidden = false; photoTurn = false;
+  dlg.close(); show("home"); lock.hidden = false; turn = "";
   drawLock(); nextSlide();
 }
 function lockOff() { lock.hidden = true; clearTimeout(photoT); touched = Date.now(); }
@@ -140,6 +145,7 @@ function drawLock() {
   $("#lock-time").textContent = S.clock.text; $("#lock-date").textContent = longDate(); const al = alarms().filter(a => !muted(a)); $("#lock-next").textContent = [al.length ? word(al) : S.update.running && "Update wird eingespielt", $("#next").textContent].filter(Boolean).join(". ");
   const min = +S.clock.text.slice(3); // wandert leicht, damit sich nichts einbrennt
   $(".face", lock).style.transform = `translate(${(min % 5) * 4 - 8}px,${-(min % 4) * 4}px)`;
+  if (turn === "cal") drawLockCal();
   if (changed("lockw", [w, S.clock.date])) $("#lock-weather").replaceChildren(...(w ? [
     el("div", {}, el("div", { class: "nowt" }, icon(w.icon), `${w.temp}°`), w.text),
     ...w.days.filter(d => d.date > S.clock.date).slice(0, 3).map(d => el("div", { class: "d" }, new Date(d.date + "T12:00").toLocaleDateString("de-AT", { weekday: "short" }), icon(d.icon), `${d.max}° / ${d.min}°`))] : []));
@@ -449,11 +455,75 @@ function render() {
   $("#summary").textContent = [`${n} ${n === 1 ? "Rollladen" : "Rollläden"}`, mv && `${mv} in Bewegung`, off && `${off} nicht erreichbar`].filter(Boolean).join(", ");
   $("#empty").hidden = n > 0; $("#all").hidden = n === 0;
   $("#screen-text").textContent = S.screen.after ? `${MODES[S.screen.mode]}, nach ${S.screen.after} Min.` : "Aus";
-  renderAlarm(); renderPis(); drawLock(); renderPlans(); renderSetup();
+  loadCal(); renderCal(); renderAlarm(); renderPis(); drawLock(); renderPlans(); renderSetup();
 }
 /* Listen nur bei echter Aenderung neu bauen, sonst gehen Beruehrungen verloren */
 const seen = {};
 function changed(key, data) { const j = JSON.stringify(data); if (seen[key] === j) return false; seen[key] = j; return true; }
+
+/* ---------- Kalender (nur Anzeige) ---------- */
+let CAL = [], calRev = null, calBusy = false;
+async function loadCal() {
+  const rev = S.calendar.rev;
+  if (rev === calRev || calBusy) return;
+  calBusy = true;
+  try { const r = await fetch("/api/calendar"); if (r.ok) { CAL = (await r.json()).entries; calRev = rev; renderCal(); } } catch { /* naechster Versuch mit der naechsten Meldung */ }
+  calBusy = false;
+  if (calRev === rev && S.calendar.rev !== rev) loadCal();
+}
+const calTitle = t => (kiosk && t.replace(/\p{Extended_Pictographic}|[\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}\uFE0F\u200D]/gu, "").trim()) || t; // der Pi hat keine Schrift fuer Smileys
+const calTime = e => e.from && e.to ? `${e.from} – ${e.to}` : e.from || (e.to ? `bis ${e.to}` : "Ganztägig");
+const isPast = e => e.date < S.clock.date || (e.date === S.clock.date && !e.more && !!(e.to || e.from) && (e.to || e.from) < S.clock.text);
+const upcoming = () => CAL.filter(e => !isPast(e) && (!e.cont || e.date === S.clock.date)); // Mehrtaegiges nur einmal
+function calDay(d) {
+  const n = Math.round((new Date(d + "T12:00") - new Date(S.clock.date + "T12:00")) / 864e5), t = new Date(d + "T12:00").toLocaleDateString("de-AT", { weekday: "long", day: "numeric", month: "long" });
+  return n === 0 ? `Heute, ${t}` : n === 1 ? `Morgen, ${t}` : t;
+}
+const calRow = e => [el("span", { class: "when" }, calTime(e)), el("i", { class: `dot c${e.cal % 5}`, hidden: S.calendar.list.length < 2 }), el("b", {}, calTitle(e.title))];
+function renderCal() {
+  const subs = S.calendar.list, bad = subs.find(c => c.error);
+  $("nav [data-view=cal]").hidden = !subs.length;
+  if (!subs.length && !$("#cal").hidden) show("home");
+  $("#cal-text").textContent = !subs.length ? "Google, iCloud und andere abonnieren, nur zum Ansehen" : bad ? `${bad.name}: ${bad.error}` : subs.map(c => c.name).join(", ");
+  if (!changed("cal", [CAL, subs, S.clock.date, CAL.filter(e => e.date === S.clock.date && isPast(e)).length])) return;
+  const days = [...new Set(CAL.filter(e => e.date >= S.clock.date).map(e => e.date))];
+  $("#cal-list").replaceChildren(...subs.filter(c => c.error).map(c => el("div", { class: "note warn" }, el("span", {}, `${c.name}: ${c.error}${c.loaded ? ". Gezeigt wird der letzte Stand." : ""}`))),
+    ...(days.length ? days.flatMap(d => [el("h2", {}, calDay(d)), el("div", { class: "group" }, ...CAL.filter(e => e.date === d).map(e => el("div", { class: "item ev" + (isPast(e) ? " past" : "") }, ...calRow(e))))])
+      : [el("p", { class: "muted" }, subs.some(c => !c.loaded && !c.error) ? "Termine werden geladen …" : "In den nächsten zwei Monaten gibt es keine Termine.")]));
+}
+function drawLockCal() {
+  const box = $("#lock-cal"), list = upcoming().slice(0, 14);
+  if (!list.length) { lock.classList.remove("cal"); return; }
+  if (!changed("lockcal", [list, S.clock.date, S.calendar.list.length, innerWidth, innerHeight])) return;
+  let day = "";
+  box.replaceChildren(...list.flatMap(e => [e.date !== day && el("h3", {}, calDay(day = e.date)), el("div", { class: "ev" }, ...calRow(e))]).filter(Boolean));
+  while (box.scrollHeight > box.clientHeight + 1 && box.children.length > 2) box.lastChild.remove(); // nur ganze Zeilen
+  if (box.lastChild.tagName === "H3") box.lastChild.remove();
+}
+function calDialog() {
+  const subs = S.calendar.list;
+  dialog("Kalender", [el("p", { class: "muted" }, "Nur zum Ansehen. Die Termine kommen alle 15 Minuten neu und erscheinen auch am Sperrbildschirm."),
+    subs.length ? el("div", { class: "group" }, ...subs.map(c => el("div", { class: "item" }, el("i", { class: "dot " + (c.error ? "bad" : `c${subs.indexOf(c) % 5}`) }), el("span", {}, el("b", {}, c.name), c.error && el("small", {}, c.error)),
+      el("button", { type: "button", onclick: () => confirmBox("Kalender entfernen", `„${c.name}“ hier nicht mehr anzeigen? Im Kalender selbst ändert sich nichts.`, "Entfernen", () => api("DELETE", "calendars/" + c.id)) }, "Entfernen")))) : ""],
+    [el("button", { type: "button", class: "primary", onclick: calAdd }, "Abonnieren")]);
+}
+function calAdd() {
+  const [f1, url] = field("Link oder CalDAV-Adresse", { placeholder: "https://…", maxLength: 1000, inputMode: "url", autocapitalize: "off" });
+  const [f2, user] = field("Benutzername", { maxLength: 200, inputMode: "email", autocapitalize: "off" }), [f3, pw] = field("Passwort", { maxLength: 200, type: "password" });
+  const go = el("button", { type: "button", class: "primary", onclick: async () => {
+    if (!url.value.trim()) return toast("Bitte den Link eingeben");
+    go.disabled = true; go.textContent = "Wird geholt …";
+    const r = await api("POST", "calendars", { url: url.value, user: user.value, password: pw.value });
+    go.disabled = false; go.textContent = "Abonnieren";
+    if (r && go.isConnected) dlg.close();
+    if (r) toast(`„${r.name}“ ist abonniert`);
+  } }, "Abonnieren");
+  dialog("Kalender abonnieren", [
+    kiosk ? el("p", { class: "muted" }, `Am einfachsten geht das am Handy oder PC: http://${S.net.host} öffnen, dann Einstellungen, Kalender. Dort kannst du den Link einfügen.`) : "",
+    el("p", { class: "muted" }, "Google: calendar.google.com am PC öffnen, Einstellungen des Kalenders, „Privatadresse im iCal-Format“ kopieren und hier einfügen."), f1,
+    el("details", {}, el("summary", {}, "Mit Anmeldung (CalDAV, z. B. iCloud oder Nextcloud)"), el("p", { class: "muted" }, "iCloud: Adresse caldav.icloud.com, dazu deine Apple-ID und ein app-spezifisches Passwort."), f2, f3)], [go]);
+}
+$("#do-cal").onclick = calDialog;
 
 /* ---------- Zeitplaene ---------- */
 const posText = p => p === 100 ? "Öffnen" : p === 0 ? "Schließen" : `Auf ${p} %`;

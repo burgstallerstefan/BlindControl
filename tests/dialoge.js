@@ -7,7 +7,9 @@ const call = (m, p, d) => fetch(U + "/api/" + p, { method: m, headers: { "Conten
   await call("PUT", "location", { name: "Vöcklabruck" });
   for (const [ip, name, facing] of [["127.0.8.2", "Küche", 180], ["127.0.8.3", "Wohnzimmer großes Fenster Süd", 135], ["127.0.8.4", "Bad", null], ["127.0.8.5", "Schlafzimmer", 90]]) { const r = await call("POST", "setup/adopt", { ip, name, up: 9, down: 8 }); if (r.id) await call("PATCH", "blinds/" + r.id, { facing }); }
   await call("PUT", "schedules", { schedules: [{ when: "sun", days: [0, 1, 2, 3, 4, 5, 6], all: true, pos: 25, after: 100, limit: "08:00" }, { when: "sunset", offset: 30, days: [0, 1, 2, 3, 4, 5, 6], all: true, pos: 0 }] });
-  const D = {
+  const day = d => new Date(Date.now() + d * 864e5).toISOString().slice(0, 10).replace(/-/g, ""), srv = require("http").createServer((q, r) => r.end(`BEGIN:VCALENDAR\r\nX-WR-CALNAME:Kalender der ganzen Familie ${q.url}\r\n` + [1, 1, 2, 5].map((d, i) => `BEGIN:VEVENT\r\nDTSTART:${day(d)}T1${i}0000\r\nDTEND:${day(d)}T1${i}4500\r\nSUMMARY:Elternabend Volksschule und danach noch Musikschulanmeldung ${i}\r\nEND:VEVENT\r\n`).join("") + "END:VCALENDAR")).listen(8097, "127.0.0.1");
+  for (const n of [1, 2]) await call("POST", "calendars", { url: "http://127.0.0.1:8097/" + n });
+  const D = { kalender: ["cal"], abos: ["setup", "#do-cal"], abo: ["setup", "#do-cal", "#dlg >> text=Abonnieren"], abo_dav: ["setup", "#do-cal", "#dlg >> text=Abonnieren", "#dlg summary"],
     rolllaeden: ["home"], zeitplaene: ["plans"], einstellungen: ["setup"],
     fenster: ["setup", "#manage .item >> nth=1"], messen: ["setup", "#manage .item >> nth=0", "#dlg >> text=Zeiten messen"], uebernehmen: ["setup", "#manage .item >> nth=0", "#dlg >> text=Zeiten übernehmen"],
     loeschen: ["setup", "#manage .item >> nth=0", "#dlg >> text=Löschen"], hinzufuegen: ["setup", "#do-add"], neuer: ["setup", "#do-add", "text=Neuer Shelly"],

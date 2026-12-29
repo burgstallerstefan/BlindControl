@@ -51,7 +51,9 @@ Ohne Internet muss die Uhr nach einem Stromausfall unter „Zeitpläne“ gestel
 
 **Störungen:** Ist ein Shelly, der Repeater oder das Internet-WLAN nicht erreichbar, erscheint oben eine rote Leiste. Antippen oder herunterziehen zeigt alle Einzelheiten, das betroffene Fenster ist ausgegraut. Unter *Einstellungen → Verbindungen* steht, wie viele Shellys verbunden sind und ob der Repeater da ist.
 
-**Sperrbildschirm:** Zeigt nach einigen Minuten abwechselnd ein eigenes Foto mit kleiner Uhr und eine große Uhr mit Wetter und nächster Fahrt. Ein Tipp weckt auf, ohne etwas zu bedienen. Nachts erscheint nur eine gedimmte Uhr. Fotos am Handy unter *Einstellungen → Sperrbildschirm* hinzufügen. Das Wetter kommt von [Open-Meteo](https://open-meteo.com) (CC BY 4.0); dafür wird der auf etwa 1 km gerundete Standort übertragen.
+**Sperrbildschirm:** Zeigt nach einigen Minuten abwechselnd ein eigenes Foto mit kleiner Uhr eine große Uhr mit Wetter und nächster Fahrt und die nächsten Termine aus dem Kalender. Ein Tipp weckt auf, ohne etwas zu bedienen. Nachts erscheint nur eine gedimmte Uhr. Fotos am Handy unter *Einstellungen → Sperrbildschirm* hinzufügen. Das Wetter kommt von [Open-Meteo](https://open-meteo.com) (CC BY 4.0); dafür wird der auf etwa 1 km gerundete Standort übertragen.
+
+**Kalender:** Unter Einstellungen, Kalender lassen sich Kalender abonnieren, nur zum Ansehen: per Link (ICS, bei Google die „Privatadresse im iCal-Format“) oder mit Anmeldung per CalDAV (z. B. iCloud mit app-spezifischem Passwort, Nextcloud). Die Links bleiben auf dem Main-Pi und stehen nur im Backup.
 
 **Bildschirm drehen:** *Einstellungen → Bildschirm drehen* dreht Bild und Berührung am Touchscreen, auch dauerhaft nach einem Neustart.
 

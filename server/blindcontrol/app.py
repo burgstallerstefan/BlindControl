@@ -347,6 +347,23 @@ async def screen(request):
     return ok()
 
 
+@routes.get("/api/calendar")
+async def calendar_entries(request):
+    return web.json_response({"entries": request.app[MGR].calendar_entries()})
+
+
+@routes.post("/api/calendars")
+async def calendar_add(request):
+    d = await body(request)
+    return ok(name=await request.app[MGR].add_calendar(d.get("url"), str(d.get("user") or ""), str(d.get("password") or "")))
+
+
+@routes.delete("/api/calendars/{id}")
+async def calendar_remove(request):
+    await request.app[MGR].remove_calendar(request.match_info["id"])
+    return ok()
+
+
 @routes.post("/api/photos")
 async def photo_add(request):
     m = request.app[MGR]

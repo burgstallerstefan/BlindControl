@@ -71,6 +71,7 @@ class Store:
         self.path = os.path.join(directory, "blindcontrol.json")
         self.hotspot_path = os.path.join(directory, "hotspot.json")
         self.internet_path = os.path.join(directory, "internet.json")
+        self.calendars_path = os.path.join(directory, "kalender.json")
         self.blinds = []
         self.schedules = []
         self.settings = {"location": None, "auto_update": True, "repeater": False, "muted": [], "screen": {"mode": "both", "after": 5, "rotate": None}}
@@ -109,6 +110,17 @@ class Store:
     def forget_internet(self):
         if os.path.exists(self.internet_path):
             os.remove(self.internet_path)
+
+    # Abo-Links sind geheim (wer den Link hat, liest den Kalender). Getrennt, damit sie weder im Export noch in der Diagnose landen
+    def load_calendars(self):
+        try:
+            with open(self.calendars_path, encoding="utf-8") as f:
+                return json.load(f)["abos"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return []
+
+    def save_calendars(self, subs):
+        self._secret(self.calendars_path, {"abos": subs})
 
     @staticmethod
     def _secret(path, d):

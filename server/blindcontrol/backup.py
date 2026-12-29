@@ -1,8 +1,9 @@
-"""Backup: eine ZIP-Datei mit Rolllaeden, Zeitplaenen, Einstellungen, Fotos und Hotspot-Passwort."""
+"""Backup: eine ZIP-Datei mit Rolllaeden, Zeitplaenen, Einstellungen, Fotos, Kalendern und Hotspot-Passwort."""
 import json
 import os
 import zipfile
 
+from .cal import clean_subs
 from .screen import MAX_PHOTOS, MAX_SIZE, NAME
 from .store import clean_facing, new_blind, parse_import
 
@@ -16,6 +17,7 @@ def write_backup(path, store, photos):
         hotspot = store.load_hotspot()
         if hotspot:
             d["hotspot"] = {k: hotspot[k] for k in ("passwort", "quelle") if k in hotspot}
+        d["kalender"] = clean_subs(store.load_calendars())
         z.writestr(SETTINGS, json.dumps(d, ensure_ascii=False, indent=2), zipfile.ZIP_DEFLATED)
         for name in photos.names():
             z.write(photos.path(name), "fotos/" + name)
@@ -44,7 +46,8 @@ def read_backup(path):
             schedules, settings, hotspot = d.get("schedules", []), d.get("settings", {}), d.get("hotspot") or {}
             if not (isinstance(schedules, list) and isinstance(settings, dict) and isinstance(hotspot, dict)):
                 raise ValueError
-            return {"blinds": blinds, "schedules": schedules, "settings": settings, "hotspot": hotspot, "photos": photos}
+            return {"blinds": blinds, "schedules": schedules, "settings": settings, "hotspot": hotspot, "photos": photos,
+                    "calendars": clean_subs(d["kalender"]) if "kalender" in d else None}  # None: Backup aus der Zeit davor
     except (zipfile.BadZipFile, KeyError, ValueError, TypeError, AttributeError, OSError):
         raise ValueError("Das ist kein gültiges Arx-Backup") from None
 

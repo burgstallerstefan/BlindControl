@@ -14,6 +14,7 @@
 <nav aria-label="Bereiche">
   <button data-view="home" class="on"><svg><use href="#i-blind"/></svg><span>Rollläden</span></button>
   <button data-view="plans"><svg><use href="#i-clock"/></svg><span>Zeitpläne</span></button>
+  <button data-view="cal" hidden><svg><use href="#i-cal"/></svg><span>Kalender</span></button>
   <button data-view="setup"><svg><use href="#i-gear"/></svg><span>Einstellungen</span></button>
 </nav>
 <div id="page">
@@ -52,6 +53,11 @@
       <div id="plan-list" class="list"></div>
     </section>
 
+    <section id="cal" hidden>
+      <div class="head"><h1>Kalender</h1></div>
+      <div id="cal-list"></div>
+    </section>
+
     <section id="setup" hidden>
       <div class="head"><h1>Einstellungen</h1></div>
       <div id="job" class="note" hidden><span class="spin"></span><span id="job-text"></span></div>
@@ -74,6 +80,7 @@
       <div class="group">
         <button class="item" id="do-place"><span><b>Standort</b><small id="place-text"></small></span><svg><use href="#i-next"/></svg></button>
         <button class="item" id="do-screen"><span><b>Sperrbildschirm</b><small id="screen-text"></small></span><svg><use href="#i-next"/></svg></button>
+        <button class="item" id="do-cal"><span><b>Kalender</b><small id="cal-text"></small></span><svg><use href="#i-next"/></svg></button>
         <button class="item" id="do-rotate"><span><b>Bildschirm drehen</b><small id="rotate-text"></small></span><svg><use href="#i-next"/></svg></button>
         <button class="item" id="do-touch" hidden><span><b>Touch einstellen</b><small>Wenn der Finger daneben trifft</small></span><svg><use href="#i-next"/></svg></button>
         <button class="item" id="do-net"><span><b>Internet</b><small id="net-text"></small></span><svg><use href="#i-next"/></svg></button>
@@ -107,6 +114,7 @@
     <div><div id="lock-time"></div><div id="lock-date"></div></div>
     <div id="lock-weather"></div>
     <div id="lock-next"></div>
+    <div id="lock-cal"></div>
   </div>
 </div>
 <input type="file" id="photo-file" accept="image/*" multiple hidden>
@@ -122,6 +130,7 @@
   <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor"/></symbol>
   <symbol id="i-blind" viewBox="0 0 24 24"><rect x="4" y="3.5" width="16" height="17" rx="2"/><path d="M4 8h16M4 12.5h16"/></symbol>
   <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5.2l3.4 2"/></symbol>
+  <symbol id="i-cal" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 2.8V6M16 2.8V6"/></symbol>
   <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h9M18 7h2M4 17h2M11 17h9"/><circle cx="15.5" cy="7" r="2.4"/><circle cx="8.5" cy="17" r="2.4"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
   <symbol id="i-alarm" viewBox="0 0 24 24"><path d="M12 4L2.8 19.5h18.4zM12 10v4.5M12 17v.1"/></symbol>

@@ -17,6 +17,7 @@ import aiohttp
 from . import __version__
 from .config import STANDARD
 from .shelly import Shelly, ShellyError
+from . import cal
 from .backup import read_backup, restore_photos, write_backup
 from .mdns import Name
 from .screen import DELAYS, MODES, Photos, load_weather, search_places
@@ -128,6 +129,10 @@ class Manager:
         self.usb_dir = os.path.join(os.path.dirname(store.path), "usb")
         self.weather = None
         self.weather_try = 0
+        self.calendars = cal.clean_subs(store.load_calendars())
+        self.cal_data = {}  # je Abo {"entries", "error", "next": monoton}
+        self.cal_rev = int(time.time())    # zaehlt Aenderungen, die Anzeige holt die Termine dann neu
+        self.cal_lock = asyncio.Lock()
         self.sched_task = None
 
     async def start(self):
@@ -143,6 +148,7 @@ class Manager:
         self.sched_task = asyncio.create_task(self._schedule_loop())
         self.net_task = asyncio.create_task(self._net_loop())
         self.weather_task = asyncio.create_task(self._weather_loop())
+        self.cal_task = asyncio.create_task(self._cal_loop())
         self.system_task = asyncio.create_task(self._system_loop())
 
     def _import_file(self):
@@ -156,7 +162,7 @@ class Manager:
             print(f"Import fehlgeschlagen: {e}", flush=True)
 
     async def stop(self):
-        tasks = [*self.tasks.values(), self.sched_task, self.net_task, self.weather_task, self.system_task]
+        tasks = [*self.tasks.values(), self.sched_task, self.net_task, self.weather_task, self.cal_task, self.system_task]
         if self.radio_task:
             tasks.append(self.radio_task)
         if self.job_task and not self.job_task.done():
@@ -197,6 +203,7 @@ class Manager:
         return {"next": self.next_run(now), "sun": self.sun_info(now),
                 "repeater": self.repeater(), "system": {"main": self.main_info, "repeater": self.repeater_info},
                 "screen": self.store.settings["screen"], "photos": self.photos.names(), "weather": self.weather,
+                "calendar": {"rev": self.cal_rev, "list": [{"id": c["id"], "name": c["name"], **self._cal_state(c)} for c in self.calendars]},
                 "today": [self._today(sc, now) for sc in self.store.schedules], "location": self.store.settings["location"],
                 "muted": self.store.settings["muted"], "ssh": os.path.exists(self.ssh_pid),
                 "auto_update": self.store.settings["auto_update"] and not self.store.settings.get("update_once"), "update": self.update_info(), "net": self.net,
@@ -549,6 +556,9 @@ class Manager:
             self._watch(b)
         restore_photos(path, new["photos"], self.photos)
         self.weather, self.weather_try = None, 0
+        if new["calendars"] is not None:
+            self._set_calendars(new["calendars"])
+            self.cal_data.clear()
         self.notify()
         return new["hotspot"]
 
@@ -588,7 +598,7 @@ class Manager:
         os.makedirs(self.usb_dir, exist_ok=True)
         path = self.usb_dir + "/zustand.json"
         with open(path, "w", encoding="utf-8") as f:
-            json.dump({k: v for k, v in self.snapshot().items() if k not in ("location", "weather", "sun")} |
+            json.dump({k: v for k, v in self.snapshot().items() if k not in ("location", "weather", "sun", "calendar")} |
                       {"touch": self.touch_log}, f, indent=1, default=str)
         try:
             await self._usb(order)
@@ -1239,6 +1249,70 @@ class Manager:
             return print(f"Wetter: {e!r}", flush=True)
         self.weather_try = time.monotonic() + 1800
         self.notify()
+
+    # ---------- Kalender ----------
+    def _cal_state(self, c):
+        d = self.cal_data.get(c["id"])
+        return {"error": d["error"], "loaded": d["entries"] is not None} if d else {"error": "", "loaded": False}
+
+    def _set_calendars(self, subs):
+        self.store.save_calendars(subs)
+        self.calendars = subs
+        self.cal_rev += 1
+        self.notify()
+
+    async def add_calendar(self, url, user, password):
+        """Holt den Kalender gleich einmal, damit ein Tippfehler sofort auffaellt."""
+        sub = {"id": secrets.token_hex(4), "name": "", "url": cal.clean_url(url), "user": user.strip()[:200], "password": password[:200]}
+        async with self.cal_lock:
+            if any(c["url"] == sub["url"] and c["user"] == sub["user"] for c in self.calendars):
+                raise ValueError("Diesen Kalender gibt es schon")
+            if len(self.calendars) >= cal.MAX_CALENDARS:
+                raise ValueError(f"Mehr als {cal.MAX_CALENDARS} Kalender sind nicht möglich")
+            sub["name"], entries = await cal.load(self.session, sub, datetime.now().date())
+            self.cal_data[sub["id"]] = {"entries": entries, "error": "", "next": time.monotonic() + 900}
+            self._set_calendars([*self.calendars, sub])
+        return sub["name"]
+
+    async def remove_calendar(self, cid):
+        if not any(c["id"] == cid for c in self.calendars):
+            raise KeyError("Kalender nicht gefunden")
+        self._set_calendars([c for c in self.calendars if c["id"] != cid])
+        self.cal_data.pop(cid, None)
+
+    def calendar_entries(self):
+        today, out = datetime.now().strftime("%Y-%m-%d"), []
+        for n, c in enumerate(self.calendars):
+            out += [e | {"cal": n} for e in (self.cal_data.get(c["id"]) or {}).get("entries") or [] if e["date"] >= today]
+        return sorted(out, key=lambda e: (e["date"], e["from"], e["title"], e["cal"]))[:cal.MAX_ENTRIES]
+
+    async def update_calendars(self):
+        """Alle 15 Minuten neu, nach Fehlern alle 5. Ohne Internet bleiben die zuletzt geholten Termine stehen."""
+        for c in list(self.calendars):
+            old = self.cal_data.get(c["id"]) or {"entries": None, "error": "", "next": 0}
+            if time.monotonic() < old["next"]:
+                continue
+            new = {"entries": old["entries"], "error": "", "next": time.monotonic() + 900}
+            try:
+                _, new["entries"] = await cal.load(self.session, c, datetime.now().date())
+            except Exception as e:  # die Meldung nie samt Adresse ausgeben
+                new |= {"error": str(e) if isinstance(e, cal.CalendarError) else "Der Kalender kann nicht gelesen werden", "next": time.monotonic() + (300 if old["entries"] is not None else 60)}
+                print(f"Kalender: {type(e).__name__}, {new['error']}", flush=True)
+            if not any(x is c for x in self.calendars):
+                continue  # inzwischen entfernt
+            self.cal_data[c["id"]] = new
+            if new["entries"] != old["entries"] or new["error"] != old["error"]:
+                self.cal_rev += 1
+                self.notify()
+
+    async def _cal_loop(self):
+        while True:
+            try:
+                if self.calendars and self.clock_ok():
+                    await self.update_calendars()
+            except Exception as e:
+                print(f"Kalender: {type(e).__name__}", flush=True)
+            await asyncio.sleep(3)
 
     async def _system_loop(self):
         n = 0

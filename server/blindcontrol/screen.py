@@ -6,7 +6,7 @@ import time
 
 import aiohttp
 
-MODES = ("both", "photos", "weather", "clock", "black")
+MODES = ("both", "photos", "weather", "calendar", "clock", "black")  # both: alles im Wechsel
 DELAYS = (0, 1, 2, 5, 10, 30)  # Minuten, 0 = nie
 MAX_PHOTOS = 100
 MAX_SIZE = 3 * 2**20

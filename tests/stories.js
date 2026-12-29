@@ -221,6 +221,32 @@ const JPG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwY
     let posts = 0; const count = r => { if (r.method() === "POST") posts++; }; touch.on("request", count);
     await touch.mouse.click(790, 64); await touch.waitForSelector("#lock", { state: "hidden" }); await touch.waitForTimeout(400); touch.off("request", count); eq(posts, 0, "Befehle beim Aufwecken");
   });
+  await story("Kalender abonnieren, ansehen, am Sperrbildschirm, entfernen", async () => {
+    const pad = n => String(n).padStart(2, "0"), now = (await state()).clock.date, plus = d => { const t = new Date(now + "T12:00Z"); t.setUTCDate(t.getUTCDate() + d); return t.toISOString().slice(0, 10).replace(/-/g, ""); };
+    const ev = (...l) => `BEGIN:VEVENT\r\n${l.join("\r\n")}\r\nEND:VEVENT\r\n`, file = name => `BEGIN:VCALENDAR\r\nX-WR-CALNAME:${name}\r\n` + ev(`DTSTART:${plus(1)}T083000`, `DTEND:${plus(1)}T093000`, "SUMMARY:Zahnarzt 🦷") + ev(`DTSTART;VALUE=DATE:${plus(2)}`, `DTEND;VALUE=DATE:${plus(6)}`, "SUMMARY:Urlaub am Meer mit der ganzen Familie und den Großeltern")
+      + ev(`DTSTART:${plus(-20)}T190000`, `DTEND:${plus(-20)}T203000`, "RRULE:FREQ=DAILY", "SUMMARY:<b>Yoga</b>") + "END:VCALENDAR\r\n";
+    const srv = require("http").createServer((q, r) => { r.writeHead(q.url.startsWith("/k") ? 200 : 404); r.end(file(q.url.includes("2") ? "Arbeit" : "Familie")); }); await new Promise(r => srv.listen(8097, "127.0.0.1", r));
+    try {
+      eq(await phone.locator("nav [data-view=cal]").isVisible(), false, "ohne Abo kein Kalender");
+      await nav(phone, "setup"); await phone.click("#do-cal"); await phone.click("#dlg >> text=Abonnieren");
+      await phone.locator("#dlg input").first().fill("http://127.0.0.1:8097/falsch"); await phone.locator("#dlg .primary").click(); await phone.waitForSelector("#toast.show >> text=gibt es keinen Kalender");
+      await phone.locator("#dlg input").first().fill("http://127.0.0.1:8097/k1"); await phone.locator("#dlg .primary").click(); await phone.waitForSelector("#toast.show >> text=Familie"); await phone.waitForSelector("#dlg", { state: "hidden" });
+      await nav(phone, "cal"); await phone.waitForSelector("#cal >> text=Zahnarzt 🦷"); await phone.waitForSelector("#cal >> text=08:30 – 09:30"); await phone.waitForSelector("#cal >> text=Morgen,"); await phone.locator("#cal b", { hasText: "<b>Yoga</b>" }).first().waitFor();
+      eq(await phone.locator("#cal button, #cal input").count(), 0, "nur Anzeige"); await phone.screenshot({ path: OUT + "/kalender-handy.png" });
+      await call("POST", "calendars", { url: "http://127.0.0.1:8097/k2" }); await nav(touch, "cal"); await touch.waitForSelector("#cal .dot.c1:visible"); await touch.waitForTimeout(200); await touch.screenshot({ path: OUT + "/kalender.png" });
+      eq(await touch.locator("#cal b", { hasText: "🦷" }).count(), 0, "Smileys am Pi");
+      // Sperrbildschirm: Foto, Uhr, Kalender im Wechsel
+      const turns = await touch.evaluate(async () => { const out = []; S.sun.sky = "day"; lockOn(); for (let i = 0; i < 7; i++) { out.push(turn); nextSlide(); } while (turn !== "cal") nextSlide(); return out; });
+      eq(turns.slice(0, 6), ["photo", "clock", "cal", "photo", "clock", "cal"], "Reihenfolge"); await touch.waitForSelector("#lock.cal #lock-cal >> text=Zahnarzt"); await touch.waitForTimeout(1500); await touch.screenshot({ path: OUT + "/sperre-kalender.png" });
+      const cut = await touch.evaluate(() => { const b = document.querySelector("#lock-cal"), r = b.getBoundingClientRect(); return [...b.children].filter(c => c.getBoundingClientRect().bottom > r.bottom + 2).length; }); eq(cut, 0, "abgeschnittene Zeilen");
+      eq(await touch.locator("#lock-cal b", { hasText: "Urlaub" }).count() <= 2, true, "Mehrtaegiges nur einmal je Kalender");
+      await touch.evaluate(() => lockOff()); await call("PUT", "screen", { mode: "calendar" }); await until(() => touch.evaluate(() => S.screen.mode === "calendar"), "Nur Kalender");
+      eq(await touch.evaluate(() => { lockOn(); const a = turn; nextSlide(); const b = turn; lockOff(); return [a, b]; }), ["cal", "cal"], "nur Kalender"); await call("PUT", "screen", { mode: "both" });
+      for (let i = 0; i < 2; i++) { await nav(phone, "setup"); await phone.click("#do-cal"); await phone.locator("#dlg >> text=Entfernen").first().click(); await phone.locator("#dlg .primary").click(); await until(() => phone.evaluate(i => S.calendar.list.length === 1 - i, i), "entfernt"); }
+      await phone.waitForSelector("nav [data-view=cal]", { state: "hidden" }); await touch.waitForSelector("#home:visible");
+      eq(await touch.evaluate(() => { S.sun.sky = "day"; lockOn(); const o = []; for (let i = 0; i < 4; i++) { o.push(turn); nextSlide(); } lockOff(); return o; }), ["photo", "clock", "photo", "clock"], "ohne Kalender wie bisher");
+    } finally { srv.close(); }
+  });
   await story("Verschobener Touch wird eingestellt, Tastatur kommt auch ohne aktives Fenster", async () => {
     const c = await b.newContext({ viewport: { width: 800, height: 480 }, hasTouch: true }), p = await c.newPage(), cdp = await c.newCDPSession(p); p.setDefaultTimeout(6000);
     await p.addInitScript(() => addEventListener("focusin", e => e.stopImmediatePropagation(), true)); // wie am Pi ohne Tastatur
