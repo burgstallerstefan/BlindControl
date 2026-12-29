@@ -86,6 +86,10 @@ Das Repo muss öffentlich lesbar bleiben, sonst finden die Pis die Updates nicht
 
 Zum Grundsystem gehört alles unter `image/`, was nicht über `image/programme.sh` ins Update-Paket kommt: Pakete, Dienste, Startdateien, Installer. Wer dort etwas ändert, erhöht im selben Commit die erste Zahl in `.github/workflows/build.yml`.
 
+### Für später vorgemerkt
+
+Bei der nächsten Änderung am Grundsystem prüfen, ob auch das Grundsystem online aktualisiert werden kann, damit niemand mehr neu installieren muss. Bedingungen: wie bei der App mit Rückfall auf den vorigen Stand, auch nach einem Stromausfall mitten im Update, und der Repeater bekommt es über das LAN-Kabel. Offen ist vor allem der Rückfall bei Kernel und Startdateien, weil es davon auf der SD-Karte nur einen Stand gibt.
+
 ## Vor der Inbetriebnahme zu klären
 
 - [ ] **Wie sind die Wandtaster verkabelt?** Richtig ist: Taster an die Eingänge S1 und S2 des Shelly, nur der Shelly schaltet den Motor. Dann verriegelt er beide Richtungen, und die Anzeige bekommt jede Fahrt mit. Hängen die Taster direkt am Motor, können Taster und Shelly gleichzeitig verschiedene Richtungen einschalten. Das kann den Motor zerstören. In diesem Fall die Steuerung nicht verwenden, bis eine Elektrofachkraft umverdrahtet hat.
