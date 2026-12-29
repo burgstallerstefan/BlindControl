@@ -147,8 +147,6 @@ dialog>form>.end{position:sticky;bottom:-22px;background:var(--panel);margin:8px
 #lock .slide{position:absolute;inset:0;opacity:0;transition:opacity 1.2s}
 #lock .slide.on{opacity:1}
 #lock .slide>*{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 35%}
-#lock canvas{filter:brightness(.45)}
-#lock .tall img{object-fit:contain;object-position:50% 50%}
 #lock .veil{position:absolute;inset:0;background:linear-gradient(20deg,#0009,#0000 35%);opacity:0}
 #lock.photo .veil{opacity:1}#lock.photo,#lock.night,#lock.black{color:#fff}
 #lock .face{position:absolute;inset:0;padding:5vh 5vw;display:flex;flex-wrap:wrap;align-items:flex-end;align-content:flex-end;gap:14px 5vw;transition:transform 2s}
@@ -193,3 +191,5 @@ input.typing{outline:3px solid var(--accent);outline-offset:2px}
 #calib{position:fixed;inset:0;z-index:50;background:var(--bg);display:grid;place-items:center;text-align:center}
 #calib p{max-width:60%;margin:90px 0 0}
 #calib i{position:absolute;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;background:linear-gradient(var(--accent),var(--accent)) center/3px 100% no-repeat,linear-gradient(var(--accent),var(--accent)) center/100% 3px no-repeat}
+.win .dir{position:absolute;left:6px;bottom:6px;background:var(--panel);border-radius:8px;padding:2px 8px;font-size:.8rem;color:var(--muted);pointer-events:none}
+.win .dir:empty{display:none}

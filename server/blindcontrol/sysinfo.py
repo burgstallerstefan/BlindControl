@@ -3,7 +3,7 @@ import glob
 import os
 import time
 
-HOT, COOL = 80, 75  # ab 80 Grad bremst der Pi, die Warnung geht erst unter 75 wieder weg
+HOT, COOL = 70, 65  # Warnung ab 70 Grad (ab 80 bremst der Pi), sie geht erst unter 65 wieder weg
 KEEP_VOLT = 600  # Sekunden, die eine kurze Unterspannung sichtbar bleibt
 RANGES = {"temp": (-40, 150), "uptime": (0, 10**9), "free": (0, 10**6), "total": (0, 10**6), "mem": (0, 100)}
 

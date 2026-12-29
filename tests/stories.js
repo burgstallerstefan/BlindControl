@@ -112,6 +112,13 @@ const JPG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwY
     await phone.locator("#dlg .primary").click(); const s = await until(async () => { const s = await state(); return s.schedules.length === 2 && s; }, "gespeichert"), p = s.schedules.find(x => x.when === "sun"); eq([p.pos, p.after, p.all], [25, 100, true], "Plan");
     await phone.locator(".plan", { hasText: "sobald die Sonne aufs Fenster scheint, danach öffnen" }).locator(".edit").click(); eq(await phone.locator("#dlg .chips >> nth=1 >> .on").textContent(), "Öffnen", "beim Bearbeiten"); await phone.click("#dlg >> text=Löschen"); await until(async () => (await state()).schedules.length === 1, "geloescht");
   });
+  await story("Zeitplan nach Himmelsrichtung: alle Fenster im Sueden und Osten", async () => {
+    const all = (await state()).blinds, id = n => all.find(x => x.name === n).id, [ne, w] = all.filter(x => x.name !== "Büro"); await call("PATCH", "blinds/" + ne.id, { facing: 45 }); await call("PATCH", "blinds/" + w.id, { facing: 270 }); await phone.waitForTimeout(400);
+    await phone.click("#plan-new"); const dir = t => phone.locator("#dlg .dirs button", { hasText: new RegExp(`^${t}$`) }).click(), on = async () => (await phone.locator("#dlg .dirs .on").allTextContents()).sort().join();
+    await dir("Osten"); eq(await on(), "Osten", "nur Osten"); await dir("Norden"); eq(await on(), "Norden,Nordosten,Osten", "Nordosten kommt mit"); await dir("Westen"); await dir("Westen"); await dir("Süden");
+    await phone.locator("#dlg .primary").click(); const p = (await until(async () => { const s = await state(); return s.schedules.length === 2 && s; }, "gespeichert")).schedules.find(x => !x.all); eq([...p.blinds].sort(), [id("Büro"), ne.id].sort(), "Auswahl");
+    await call("PUT", "schedules", { schedules: (await state()).schedules.filter(x => x.all) }); for (const x of [ne, w]) await call("PATCH", "blinds/" + x.id, { facing: x.facing });
+  });
   await story("Bildschirm drehen: Wahl geht an den Touchscreen", async () => {
     await touch.evaluate(() => { window.webkit = { messageHandlers: { drehung: { postMessage: x => window.gedreht = x } } }; });
     await nav(phone, "setup"); await phone.click("#do-rotate"); await phone.locator("#dlg .chips button", { hasText: /^90°$/ }).click(); await phone.locator("#dlg .primary").click();

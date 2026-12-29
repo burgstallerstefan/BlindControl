@@ -111,11 +111,15 @@ function nextSlide() {
   const [a, b] = [...lock.querySelectorAll(".slide")].sort((x, y) => x.classList.contains("on") - y.classList.contains("on"));
   if (!photoTurn) { a.classList.remove("on"); b.classList.remove("on"); lock.classList.remove("photo"); return; }
   photoNo = (photoNo + 1) % list.length;
-  const img = $("img", a);
+  const img = new Image();
   img.onload = () => {
-    // stark verkleinert als weicher Hintergrund, viel billiger als ein Weichzeichner
-    $("canvas", a).getContext("2d").drawImage(img, 0, 0, 24, 14);
-    a.classList.toggle("tall", img.naturalWidth < img.naturalHeight && innerWidth > innerHeight);
+    // Selbst gezeichnet in Bildschirmgroesse: Der Grafikchip des Pi zeigt grosse Bilder sonst mitunter nur schwarz
+    const w = innerWidth, h = innerHeight, iw = img.naturalWidth, ih = img.naturalHeight, tall = iw < ih && w > h, soft = { willReadFrequently: true };
+    const back = $("canvas", a).getContext("2d", soft), pic = $(".pic", a), k = tall ? Math.min(w / iw, h / ih) : Math.max(w / iw, h / ih);
+    back.drawImage(img, 0, 0, 24, 14); back.fillStyle = "#0000008c"; back.fillRect(0, 0, 24, 14); // stark verkleinert als weicher Hintergrund
+    pic.width = w; pic.height = h; // leert auch das vorige Foto
+    const c = pic.getContext("2d", soft); c.imageSmoothingQuality = "high";
+    c.drawImage(img, (w - iw * k) / 2, (h - ih * k) * (tall ? .5 : .35), iw * k, ih * k);
     a.classList.add("on"); b.classList.remove("on"); lock.classList.add("photo");
   };
   img.src = "/api/photos/" + list[photoNo];
@@ -320,7 +324,7 @@ function renderPis() {
 function alarms() {
   const list = [];
   if (S.repeater === false) list.push(["Repeater", "Nicht verbunden. Ist er eingeschaltet, und steckt das LAN-Kabel? Die Wandtaster gehen weiter.", "repeater"]);
-  for (const b of S.blinds.filter(b => b.online === false || b.error)) list.push([b.name, b.online === false ? `${status(b)}. Hat der Shelly Strom? (${b.ip})` : b.error, (b.online === false ? "offline:" : "fehler:") + b.id]);
+  for (const b of S.blinds.filter(b => b.online === false || b.error)) list.push([label(b), b.online === false ? `${status(b)}. Hat der Shelly Strom? (${b.ip})` : b.error, (b.online === false ? "offline:" : "fehler:") + b.id]);
   if (S.net.ssid && !S.net.wlan && !S.net.lan) list.push(["Internet", `${S.net.ssid} ist nicht erreichbar. Rollläden und Zeitpläne laufen trotzdem.`, "internet"]);
   for (const [name, i] of pis()) {
     const at = i === S.system.main ? "main" : "repeater";
@@ -365,8 +369,8 @@ const longDate = (w = "long") => new Date(S.clock.date + "T12:00").toLocaleDateS
 const cards = new Map();
 function makeCard(b) {
   const c = { id: b.id, drag: false };
-  c.name = el("h3"); c.st = el("div", { class: "st" }); c.shade = el("div", { class: "shade" }); c.out = el("output");
-  c.win = el("div", { class: "win" }, c.shade, c.out);
+  c.name = el("h3"); c.st = el("div", { class: "st" }); c.shade = el("div", { class: "shade" }); c.out = el("output"); c.dir = el("span", { class: "dir" });
+  c.win = el("div", { class: "win" }, c.shade, c.dir, c.out);
   const btn = (a, i, l) => el("button", { class: "b-" + a, "aria-label": l, onclick: () => api("POST", `blinds/${b.id}/${a}`, {}) }, icon(i));
   c.root = el("article", { class: "card" }, el("div", {}, c.name, c.st), c.win,
     el("div", { class: "btns" }, btn("open", "up", "Hoch"), btn("stop", "stop", "Stopp"), btn("close", "down", "Runter")));
@@ -415,7 +419,7 @@ function render() {
   for (const b of S.blinds) {
     let c = cards.get(b.id);
     if (!c) { c = makeCard(b); cards.set(b.id, c); $("#cards").append(c.root); }
-    c.name.textContent = b.name; c.st.textContent = status(b);
+    c.name.textContent = b.name; c.dir.textContent = dirOf(b); c.st.textContent = status(b);
     c.root.classList.toggle("moving", ["opening", "closing", "calibrating"].includes(b.state));
     c.root.classList.toggle("bad", b.online === false || !!b.error);
     c.root.classList.toggle("gone", b.online === false);
@@ -439,10 +443,13 @@ const savePlans = p => api("PUT", "schedules", { schedules: p });
 const kind = p => p.when || "time";
 const FACING = [[0, "Norden"], [45, "Nordosten"], [90, "Osten"], [135, "Südosten"], [180, "Süden"], [225, "Südwesten"], [270, "Westen"], [315, "Nordwesten"]];
 const facingText = f => FACING.find(x => x[0] === f)?.[1];
+// Kurz dazugesetzt, damit zwei Fenster gleich heissen duerfen; steht sie schon im Namen, nicht doppelt
+const dirOf = b => { const d = facingText(b.facing)?.slice(0, -2); return d && !b.name.toLowerCase().split(/[\s-]+/).includes(d.toLowerCase()) ? d : ""; };
+const label = b => dirOf(b) ? `${b.name} ${dirOf(b)}` : b.name;
 /* Himmelsrichtung eines Fensters; get() liefert Grad oder null */
 function facingField(b) {
   const sel = new Set([b.facing ?? null]);
-  return [[el("h3", {}, "Wohin schaut das Fenster?"), el("p", { class: "muted" }, b.sun?.length ? `Heute scheint die Sonne hier ${b.sun.map(x => x.replace("–", " bis ")).join(" und ")}.` : "Nur für Zeitpläne nach dem Sonnenstand. Kompass am Handy: vom Zimmer aus nach draußen halten."),
+  return [[el("h3", {}, "Wohin schaut das Fenster?"), el("p", { class: "muted" }, b.sun?.length ? `Heute scheint die Sonne hier ${b.sun.map(x => x.replace("–", " bis ")).join(" und ")}.` : "Für Zeitpläne nach Himmelsrichtung oder Sonnenstand. Kompass am Handy: vom Zimmer aus nach draußen halten."),
     chips([[null, "Egal"], ...FACING], sel, true)], () => [...sel][0]];
 }
 const SUN = { sunrise: "Sonnenaufgang", sunset: "Sonnenuntergang" };
@@ -451,7 +458,7 @@ const limitText = (w, l) => (w !== "sunset" ? "frühestens " : "spätestens ") +
 const pct = t => (+t.slice(0, 2) * 60 + +t.slice(3)) / 14.4;
 function renderPlans() {
   $("#clock-warn").hidden = S.clock.ok;
-  const names = Object.fromEntries(S.blinds.map(b => [b.id, b.name]));
+  const names = Object.fromEntries(S.blinds.map(b => [b.id, label(b)]));
   if (changed("day", [S.sun, S.today, S.schedules, S.clock.text, S.location])) {
     $("#day").hidden = !S.location || !S.sun.rise;
     if (S.sun.rise) {
@@ -517,7 +524,8 @@ function planDialog(i, draft) {
     const b = (l, a, d) => el("button", { type: "button", "aria-label": a, onclick: () => { p.offset = Math.max(-180, Math.min(180, p.offset + d)); txt(); } }, l);
     const name = p.when === "sunrise" ? "Nicht früher als" : "Nicht später als";
     txt();
-    box.replaceChildren(el("div", { class: "step" }, b("−", "Früher", -5), words, b("+", "Später", 5)),
+    box.replaceChildren(el("p", { class: "muted" }, p.when === "sunrise" ? "Startet jeden gewählten Tag, wenn die Sonne aufgeht. Mit − und + entsprechend früher oder später." : "Startet jeden gewählten Tag, wenn die Sonne untergeht. Mit − und + entsprechend früher oder später."),
+      el("div", { class: "step" }, b("−", "Früher", -5), words, b("+", "Später", 5)),
       ...limitRow(name, p.when === "sunrise" ? "Damit im Sommer niemand zu früh wach wird" : "Damit es im Sommer nicht zu spät wird", p.when === "sunrise" ? "07:00" : "20:00", txt));
   };
   const seg = el("div", { class: "seg four" }, ...[["time", "Uhrzeit"], ["sunrise", "Aufgang"], ["sunset", "Untergang"], ["sun", "Sonne am Fenster"]].map(([v, t]) => el("button", { type: "button", class: p.when === v ? "on" : "", onclick: e => {
@@ -528,6 +536,25 @@ function planDialog(i, draft) {
     p.when = v; [...seg.children].forEach(x => x.classList.toggle("on", x === e.currentTarget)); draw();
   } }, t)));
   const opts = [...new Set([100, 75, 50, 25, 0, p.pos])].sort((a, c) => c - a).map(v => [v, posText(v)]);
+  // Himmelsrichtungen waehlen alle Fenster aus, die dorthin schauen. Norden und Osten zusammen nehmen Nordosten mit.
+  const has = f => S.blinds.filter(b => b.facing === f).map(b => b.id), full = f => has(f).every(id => who.has(id));
+  const near = f => [(f + 45) % 360, (f + 315) % 360], dirs = new Set(FACING.map(x => x[0]).filter(f => has(f).length && full(f)));
+  const turn = f => {
+    const old = [...dirs], next = f % 90 ? [] : near(f);
+    who.delete("*");
+    if (dirs.has(f)) for (const d of [f, ...next]) dirs.delete(d);
+    else { dirs.add(f); for (const d of next) if (near(d).every(n => dirs.has(n))) dirs.add(d); }
+    for (const d of old) for (const id of has(d)) who.delete(id);
+    for (const d of dirs) for (const id of has(d)) who.add(id);
+    drawWho();
+  };
+  const whoBox = el("div"), drawWho = () => {
+    const names = chips([["*", "Alle"], ...S.blinds.map(x => [x.id, label(x)])], who), known = S.blinds.some(b => b.facing != null);
+    names.addEventListener("click", () => { for (const d of [...dirs]) if (!full(d)) dirs.delete(d); drawWho(); });
+    whoBox.replaceChildren(names, el("p", { class: "muted" }, known ? "Oder nach Himmelsrichtung, auch mehrere:" : "Auswahl nach Himmelsrichtung: Stell dafür zuerst unter Einstellungen bei den Rollläden ein, wohin die Fenster schauen."),
+      el("div", { class: "chips dirs" }, ...[0, 90, 180, 270, 45, 135, 225, 315].map(f => el("button", { type: "button", class: dirs.has(f) ? "on" : "", disabled: !known, onclick: () => turn(f) }, facingText(f)))));
+  };
+  drawWho();
   const save = del => async () => {
     const list = S.schedules.filter((_, j) => j !== i);
     if (!del) { collect(); list.push(p); }
@@ -535,7 +562,7 @@ function planDialog(i, draft) {
   };
   draw();
   dialog(i == null ? "Neuer Zeitplan" : "Zeitplan bearbeiten", [seg, box, what, chips(opts, pos, true), later, el("h3", {}, "Welche Rollläden"),
-    chips([["*", "Alle"], ...S.blinds.map(x => [x.id, x.name])], who), el("h3", {}, "An welchen Tagen"), chips(DAYS.map((d, j) => [j, d]), days)],
+    whoBox, el("h3", {}, "An welchen Tagen"), chips(DAYS.map((d, j) => [j, d]), days)],
     [i != null && el("button", { type: "button", class: "danger", onclick: save(true) }, "Löschen"),
      el("button", { type: "button", class: "primary", onclick: save(false) }, "Speichern")].filter(Boolean));
 }
@@ -699,7 +726,7 @@ function measureDialog(b) {
   };
   const done = () => {
     const [down, up] = [times[1], times[2]];
-    dialog("Fertig gemessen", [el("p", {}, `„${b.name}“: runter ${String(down).replace(".", ",")} s, hoch ${String(up).replace(".", ",")} s.`)],
+    dialog("Fertig gemessen", [el("p", {}, `„${label(b)}“: runter ${String(down).replace(".", ",")} s, hoch ${String(up).replace(".", ",")} s.`)],
       [S.blinds.length > 1 && el("button", { type: "button", onclick: () => timesDialog(b, up, down) }, "Auch für andere Fenster …"),
        el("button", { type: "button", class: "primary", onclick: async () => { if (await api("PUT", "times", { blinds: [b.id], up, down })) { dlg.close(); toast("Gespeichert"); } } }, "Speichern")].filter(Boolean));
   };
@@ -711,7 +738,7 @@ function measureDialog(b) {
     if (!head.isConnected) return r && stop(); // inzwischen abgebrochen
     if (r) { since = performance.now(); seen = false; draw(); }
   };
-  dialog(`${b.name}: Zeiten messen`, [head, text, clock], [again, go]);
+  dialog(`${label(b)}: Zeiten messen`, [head, text, clock], [again, go]);
   const timer = setInterval(() => {
     if (!since || halted) return;
     touched = Date.now(); // der Sperrbildschirm wartet so lange
@@ -754,7 +781,7 @@ function renderSetup() {
         dialog(r.ssid, [f], [el("button", { type: "button", class: "primary", onclick: () => go(i.value) }, "Einrichten")]);
       } }, "Einrichten")));
     const mine = S.blinds.find(b => b.ip === r.ip);
-    return el("div", { class: "row" }, el("div", { class: "t" }, el("b", {}, mine ? mine.name : r.name || r.model || "Shelly"), el("span", {}, `${r.ip}, ${r.mac}`)),
+    return el("div", { class: "row" }, el("div", { class: "t" }, el("b", {}, mine ? label(mine) : r.name || r.model || "Shelly"), el("span", {}, `${r.ip}, ${r.mac}`)),
       el("div", { class: "acts" }, ...testButtons(r.ip), mine ? el("button", { disabled: true }, "Angelegt") :
         el("button", { class: "primary", onclick: async () => { const x = await api("POST", "setup/adopt", { ip: r.ip, name: r.name || "" }); if (x) whichWindow({ id: x.id, ip: r.ip, name: r.name || "" }); } }, "Anlegen")));
   }));
@@ -762,8 +789,8 @@ function renderSetup() {
     choice(b.name, `${b.ip}, ${b.online === false || b.error ? status(b) : b.calibrated ? "eingemessen" : `hoch ${b.up} s, runter ${b.down} s`}${b.facing != null ? ", " + facingText(b.facing) : ""}`, () => editDialog(b))) : [el("p", { class: "item muted" }, "Noch keine angelegt.")]));
 }
 function timesDialog(b, up, down) {
-  const others = S.blinds.filter(o => o.id !== b.id), sel = new Set(), box = chips(others.map(o => [o.id, `${o.name} (${o.up}/${o.down} s)`]), sel);
-  dialog("Zeiten übernehmen", [el("p", {}, `Hoch ${String(up).replace(".", ",")} s, runter ${String(down).replace(".", ",")} s, auch für „${b.name}“ selbst. Für welche Fenster noch?`), box],
+  const others = S.blinds.filter(o => o.id !== b.id), sel = new Set(), box = chips(others.map(o => [o.id, `${label(o)} (${o.up}/${o.down} s)`]), sel);
+  dialog("Zeiten übernehmen", [el("p", {}, `Hoch ${String(up).replace(".", ",")} s, runter ${String(down).replace(".", ",")} s, auch für „${label(b)}“ selbst. Für welche Fenster noch?`), box],
     [el("button", { type: "button", onclick: () => { others.forEach(o => sel.add(o.id)); [...box.children].forEach(c => c.classList.add("on")); } }, "Alle wählen"),
      el("button", { type: "button", class: "primary", onclick: async () => {
        if (!sel.size) return toast("Bitte mindestens ein Fenster wählen");
@@ -774,14 +801,14 @@ function editDialog(b) {
   const x = (t, c, f) => el("button", { type: "button", class: c, onclick: f }, t);
   blindForm(b.name, b, [el("div", { class: "chips" }, ...testButtons(b.ip),
     b.profile === "cover" && !b.calibrated && x("Zeiten messen", "", () => measureDialog(b)),
-    b.profile === "cover" && x("Automatisch einmessen", "", () => confirmBox("Einmessen", `„${b.name}“ fährt einmal ganz auf und zu. Danach kennt der Shelly die genaue Position. Der Motor braucht dafür Endschalter.`, "Starten", () => api("POST", `blinds/${b.id}/calibrate`, {}))),
+    b.profile === "cover" && x("Automatisch einmessen", "", () => confirmBox("Einmessen", `„${label(b)}“ fährt einmal ganz auf und zu. Danach kennt der Shelly die genaue Position. Der Motor braucht dafür Endschalter.`, "Starten", () => api("POST", `blinds/${b.id}/calibrate`, {}))),
     b.profile === "cover" && x("Richtung tauschen", "", async () => { if (await api("POST", `blinds/${b.id}/invert`, {})) toast("Richtung getauscht"); }),
     S.blinds.length > 1 && x("Zeiten übernehmen …", "", () => {
       const [up, down] = [...form.querySelectorAll("input[inputmode=decimal]")].map(secs);
       if (!up || !down) return toast("Bitte zuerst beide Fahrzeiten eingeben");
       timesDialog(b, up, down);
     }),
-    x("Löschen", "danger", () => confirmBox("Löschen", `„${b.name}“ aus der Liste entfernen? Am Shelly selbst ändert sich nichts.`, "Löschen", () => api("DELETE", "blinds/" + b.id))))],
+    x("Löschen", "danger", () => confirmBox("Löschen", `„${label(b)}“ aus der Liste entfernen? Am Shelly selbst ändert sich nichts.`, "Löschen", () => api("DELETE", "blinds/" + b.id))))],
     d => api("PATCH", "blinds/" + b.id, d));
 }
 

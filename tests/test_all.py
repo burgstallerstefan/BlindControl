@@ -1063,7 +1063,7 @@ def test_sysinfo(tmp_path):
     put("sys/class/hwmon/hwmon1/name", "rpi_volt\n")
     put("sys/class/hwmon/hwmon1/in0_lcrit_alarm", "0\n")
     s.watch()
-    for raw, temp, hot in (("48312", 48, False), ("80000", 80, True), ("77000", 77, True), ("74000", 74, False), ("78000", 78, False)):
+    for raw, temp, hot in (("48312", 48, False), ("70000", 70, True), ("67000", 67, True), ("64000", 64, False), ("69000", 69, False)):
         put("sys/class/thermal/thermal_zone0/temp", raw + "\n")
         i = s.read()
         assert (i["temp"], i["hot"]) == (temp, hot)
@@ -1455,3 +1455,16 @@ def test_shellys_only_behind_repeater():
     env = {"BC_REPEATER_IP": "192.168.10.3", "BC_SCAN_NETS": "192.168.8.1/24,192.168.10.2/24"}
     assert Settings(env).lan_ip == "192.168.10.2"
     assert Settings({}).lan_ip == "" and Settings(env | {"BC_SIM": "1"}).lan_ip == ""
+
+
+def test_label():
+    from blindcontrol.store import label
+    assert label({"name": "Wohnzimmer", "facing": 90}) == "Wohnzimmer Ost" and label({"name": "Bad", "facing": None}) == "Bad"
+    assert label({"name": "Küche Ost", "facing": 90}) == "Küche Ost" and label({"name": "Küche Ost", "facing": 135}) == "Küche Ost Südost"
+
+
+async def test_repeater_hot(world):
+    m, _, _ = world
+    for temp, hot in ((69, False), (70, True), (66, True), (64, False)):
+        m.set_repeater_info({"temp": temp, "hot": False}, "192.168.10.3")
+        assert m.repeater_info["hot"] is hot

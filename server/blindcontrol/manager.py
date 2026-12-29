@@ -19,8 +19,8 @@ from .shelly import Shelly, ShellyError
 from .backup import read_backup, restore_photos, write_backup
 from .screen import DELAYS, MODES, Photos, load_weather, search_places
 from .sun import PLACES, sun_times, window_sun
-from .sysinfo import System, cable_out, clean
-from .store import clean_facing, clean_time, new_blind, parse_import
+from .sysinfo import COOL, HOT, System, cable_out, clean
+from .store import clean_facing, clean_time, label, new_blind, parse_import
 from .wifi import RepeaterGone, WifiError
 
 START_GAP = 0.4  # Sekunden zwischen zwei Motorstarts
@@ -375,7 +375,7 @@ class Manager:
         for i, e in zip(ids, res):
             if isinstance(e, Exception):
                 try:
-                    failed.append(f"{self.get(i)['name']}: {e}")
+                    failed.append(f"{label(self.get(i))}: {e}")
                 except KeyError:
                     pass
         return failed
@@ -398,7 +398,7 @@ class Manager:
         ip = self.s.check_ip(ip)
         for b in self.store.blinds:
             if b["ip"] == ip or (mac and b["mac"] == mac):
-                raise ValueError(f"{ip} ist bereits als „{b['name']}“ angelegt")
+                raise ValueError(f"{ip} ist bereits als „{label(b)}“ angelegt")
         b = new_blind(name or f"Rollladen {ip.split('.')[-1]}", ip, up, down, mac)
         self.store.blinds.append(b)
         self.store.save()
@@ -719,7 +719,7 @@ class Manager:
 
         ips = [str(h) for h in self.s.shelly_net.hosts() if str(h) != self.s.hotspot_ip]
         devices = dict(filter(None, await asyncio.gather(*(probe(i) for i in ips))))
-        names = {b["ip"]: b["name"] for b in self.store.blinds}
+        names = {b["ip"]: label(b) for b in self.store.blinds}
         for ip in names:  # im Andrang uebersehen? Bekannte noch einmal einzeln und geduldiger fragen
             if ip in ips and ip not in devices:
                 devices.update(filter(None, [await probe(ip, 10)]))
@@ -786,7 +786,7 @@ class Manager:
     async def job_calibrate(self, bid):
         b = self.get(bid)
         sh = self.shelly(b["ip"])
-        self.say(f"„{b['name']}“ fährt zum Einmessen auf und zu …")
+        self.say(f"„{label(b)}“ fährt zum Einmessen auf und zu …")
         await sh.rpc("Cover.Calibrate", {"id": 0})
         end = time.monotonic() + 400
         await asyncio.sleep(3)
@@ -924,7 +924,7 @@ class Manager:
                         if e[0] > now and (e[1] != "after" or shaded & set(e[2]))),
                        key=lambda e: e[0], default=None)
             if best:
-                names = {b["id"]: b["name"] for b in self.store.blinds}
+                names = {b["id"]: label(b) for b in self.store.blinds}
                 return {"time": best[0].strftime("%H:%M"), "day": best[0].strftime("%Y-%m-%d"), "in_days": add,
                         "pos": best[3], "who": "alle" if len(best[2]) == len(names) else
                         f"{len(best[2])} Rollläden" if len(best[2]) > 2 else
@@ -1109,6 +1109,8 @@ class Manager:
 
     def set_repeater_info(self, d, ip):
         info = clean(d) | {"ip": ip}
+        hot = bool(self.repeater_info and self.repeater_info["hot"])  # Grenze gilt auch fuer einen aelteren Repeater
+        info["hot"] = info["temp"] is not None and info["temp"] >= (COOL if hot else HOT)
         if info != self.repeater_info:
             self.repeater_info = info
             self.notify()

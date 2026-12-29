@@ -1,6 +1,7 @@
 """Dauerhafter Speicher (eine JSON-Datei, atomar geschrieben) und Import alter Listen."""
 import json
 import os
+import re
 import uuid
 
 from .sun import FACINGS
@@ -18,6 +19,12 @@ def clean_time(value, default=DEFAULT_TIME):
     if t > 300:  # sehr alte Listen enthalten Millisekunden
         t /= 1000
     return round(min(max(t, 1.0), 270.0), 1)
+
+
+def label(b):
+    """Name mit Himmelsrichtung (wie in app.js), damit zwei Fenster gleich heissen duerfen."""
+    d = {0: "Nord", 45: "Nordost", 90: "Ost", 135: "Südost", 180: "Süd", 225: "Südwest", 270: "West", 315: "Nordwest"}.get(b.get("facing"))
+    return f"{b['name']} {d}" if d and d.lower() not in re.split(r"[\s-]+", b["name"].lower()) else b["name"]
 
 
 def clean_facing(value):
