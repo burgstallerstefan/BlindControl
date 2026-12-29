@@ -317,9 +317,9 @@ async def location(request):
 
 @routes.post("/api/repeater")
 async def repeater(request):
-    """Lebenszeichen mit Temperatur und Co. Ein abgezogenes Kabel faellt so nach einer Minute auf."""
+    """Lebenszeichen mit Temperatur und Co. Es zaehlt nur, was vom Repeater selbst kommt."""
     d, m = await body(request), request.app[MGR]
-    if request.remote in ("127.0.0.1", "::1"):
+    if request.remote != m.s.repeater_ip if m.s.repeater_ip else request.remote in ("127.0.0.1", "::1"):
         return ok()
     m.set_repeater_info(d, request.remote)
     m.repeater_alive()

@@ -2,6 +2,7 @@
 import asyncio
 import io
 import json
+import math
 import os
 import secrets
 import re
@@ -18,7 +19,7 @@ from .shelly import Shelly, ShellyError
 from .backup import read_backup, restore_photos, write_backup
 from .screen import DELAYS, MODES, Photos, load_weather, search_places
 from .sun import PLACES, sun_times, window_sun
-from .sysinfo import System, clean
+from .sysinfo import System, cable_out, clean
 from .store import clean_facing, clean_time, new_blind, parse_import
 from .wifi import RepeaterGone, WifiError
 
@@ -40,10 +41,19 @@ def own_address():
     return socket.gethostname().split(".")[0] + ".local", ip
 
 
+def clean_touch(t):
+    """Korrektur des Touchscreens (affin, Anteile der Bildschirmgroesse); nur in glaubhaften Grenzen."""
+    if not isinstance(t, list) or len(t) != 6 or not all(type(v) in (int, float) and math.isfinite(v) for v in t):
+        return None
+    a, b, c, d, e, f = t
+    good = abs(a - 1) < .5 and abs(e - 1) < .5 and max(abs(b), abs(d)) < .2 and max(abs(c), abs(f)) < .4
+    return [round(v, 5) for v in t] if good else None
+
+
 def clean_settings(d):
     """Einstellungen aus einem Backup; Unbekanntes und Ungueltiges faellt auf die Vorgabe zurueck."""
     out = {"location": None, "auto_update": d.get("auto_update") is not False, "repeater": False, "muted": [],
-           "screen": {"mode": "both", "after": 5, "rotate": None}}
+           "screen": {"mode": "both", "after": 5, "rotate": None, "touch": None}}
     try:
         loc = d["location"]
         lat, lon = float(loc["lat"]), float(loc["lon"])
@@ -54,7 +64,8 @@ def clean_settings(d):
     screen = d.get("screen")
     if isinstance(screen, dict) and screen.get("mode") in MODES and screen.get("after") in DELAYS:
         rotate = screen.get("rotate")
-        out["screen"] = {"mode": screen["mode"], "after": screen["after"], "rotate": rotate if rotate in ROTATIONS else None}
+        out["screen"] = {"mode": screen["mode"], "after": screen["after"], "rotate": rotate if rotate in ROTATIONS else None,
+                         "touch": clean_touch(screen.get("touch"))}
     return out
 
 
@@ -112,6 +123,10 @@ class Manager:
 
     async def start(self):
         self.session = aiohttp.ClientSession(connector=aiohttp.TCPConnector(limit=100, force_close=True))
+        # Shellys gibt es nur hinter dem Repeater. Mit der Adresse des LAN-Kabels als Absender erreicht der Main-Pi nie
+        # ein fremdes Geraet im Heimnetz, auch wenn es dieselbe IP hat und der Repeater gerade fehlt.
+        self.shelly_session = aiohttp.ClientSession(connector=aiohttp.TCPConnector(
+            limit=100, force_close=True, local_addr=(self.s.lan_ip, 0) if self.s.lan_ip else None))
         for b in self.store.blinds:
             self._watch(b)
         await self._restore_file()
@@ -139,6 +154,7 @@ class Manager:
             t.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         await self.session.close()
+        await self.shelly_session.close()
 
     # ---------- Zustand ----------
     def _watch(self, b):
@@ -146,7 +162,7 @@ class Manager:
         self.tasks[b["id"]] = asyncio.create_task(self._poll_loop(b))
 
     def shelly(self, ip):
-        return Shelly(self.session, ip)
+        return Shelly(self.shelly_session, ip)
 
     def get(self, bid):
         for b in self.store.blinds:
@@ -967,6 +983,8 @@ class Manager:
             out.add("internet")
         for name, info in (("main", self.main_info), ("repeater", self.repeater() and self.repeater_info)):
             out |= {f"{kind}:{name}" for kind in ("hot", "low") if info and info[kind]}
+            if info and info.get("wlan") not in (None, "", "In Ordnung"):
+                out.add(f"wlan:{name}")
         return out if self.clock_ok() else out | {"uhr"}
 
     def set_muted(self, keys, on):
@@ -1050,6 +1068,11 @@ class Manager:
             net = await self.wifi.internet()
         except WifiError:
             net = {"lan": False, "radio": False, "wlan": False}
+        if net["wlan"]:
+            try:
+                await self.wifi.separate()
+            except WifiError as e:
+                print(f"Netze trennen: {e}", flush=True)
         try:
             with open(self.store.internet_path, encoding="utf-8") as f:
                 net["ssid"] = json.load(f)["ssid"]
@@ -1064,8 +1087,10 @@ class Manager:
         """None = nie einer verbunden, sonst True/False. Nach dem Start bekommt er drei Minuten Zeit."""
         if not self.store.settings["repeater"]:
             return None
+        if self.s.repeater_ip and cable_out():
+            return False  # Kabel ab: sofort melden, nicht erst auf das naechste Lebenszeichen warten
         now = time.monotonic()
-        return now - (self.repeater_seen or self.started + 120) < 60
+        return now - (self.repeater_seen or self.started + 140) < 40
 
     def repeater_alive(self):
         fresh = self.repeater() is not True or self.repeater_seen is None
@@ -1092,9 +1117,10 @@ class Manager:
         cur = self.store.settings["screen"]
         mode, after = d.get("mode", cur["mode"]), d.get("after", cur["after"])
         rotate = d.get("rotate", cur.get("rotate"))
-        if mode not in MODES or after not in DELAYS or rotate not in ROTATIONS:
+        touch = clean_touch(d["touch"]) if "touch" in d else cur.get("touch")
+        if mode not in MODES or after not in DELAYS or rotate not in ROTATIONS or ("touch" in d and not touch):
             raise ValueError("Ungültige Einstellung")
-        self.store.settings["screen"] = {"mode": mode, "after": after, "rotate": rotate}
+        self.store.settings["screen"] = {"mode": mode, "after": after, "rotate": rotate, "touch": touch}
         self.store.save()
         self.weather_try = 0
         self.notify()

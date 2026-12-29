@@ -30,6 +30,13 @@ class Settings:
             self.hotspot_password = "simulation"
         self.scan_nets = [ipaddress.ip_network(n.strip(), strict=False)
                           for n in nets.split(",") if n.strip()]
+        # Eigene Adresse am LAN-Kabel zum Repeater: Nur von dort aus werden Shellys angesprochen
+        self.lan_ip = ""
+        if self.repeater_ip and not self.sim:
+            for n in filter(None, map(str.strip, nets.split(","))):
+                i = ipaddress.IPv4Interface(n)
+                if ipaddress.IPv4Address(self.repeater_ip) in i.network and i.ip != i.network.network_address:
+                    self.lan_ip = str(i.ip)
         self.shelly_net = ipaddress.ip_network(self.hotspot_ip + "/24", strict=False)
 
     def check_ip(self, ip):

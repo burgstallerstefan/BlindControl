@@ -661,7 +661,7 @@ async def test_rotation_setting(world):
     assert (await c.put("/api/screen", json={"rotate": 45})).status == 400
     assert (await c.put("/api/screen", json={"rotate": 90})).status == 200
     await c.put("/api/screen", json={"mode": "clock", "after": 1})
-    assert Store(m.store.path.rsplit("/", 1)[0]).settings["screen"] == {"mode": "clock", "after": 1, "rotate": 90}
+    assert Store(m.store.path.rsplit("/", 1)[0]).settings["screen"] == {"mode": "clock", "after": 1, "rotate": 90, "touch": None}
 
 
 def load_script(name):
@@ -917,7 +917,44 @@ async def test_mute_fault(world, monkeypatch):
         assert (await client.put("/api/muted", json=bad)).status == 400
 
 
-async def test_repeater_status(world):
+def test_cable_out(tmp_path):
+    from blindcontrol.sysinfo import cable_out
+    root, net = str(tmp_path) + "/", tmp_path / "sys/class/net"
+    for name, parts in (("lo", []), ("funk0", ["device", "wireless"]), ("end0", ["device"])):
+        for p in parts or ["x"]:
+            (net / name / p).mkdir(parents=True)
+        (net / name / "carrier").write_text("1\n")
+    assert not cable_out(root)
+    (net / "end0/carrier").write_text("0\n")
+    assert cable_out(root)
+    assert not cable_out(str(tmp_path) + "/leer/")
+
+
+async def test_separate_networks():
+    """Heimnetz im selben Bereich wie der Hotspot: eigene Routentabelle, sonst alles unveraendert."""
+    calls, show = [], ["IP4.ADDRESS[1]:192.168.8.171/24\nIP4.GATEWAY:192.168.8.1\n"]
+
+    class W(Wifi):
+        async def nmcli(self, *a, timeout=60):
+            calls.append(a)
+            return show[0] if "show" in a else ""
+    w = W(Settings({}))
+    await w.separate()
+    assert calls[1][-4:] == ("ipv4.routes", "192.168.8.0/24 table=200, 0.0.0.0/0 192.168.8.1 table=200",
+                             "ipv4.routing-rules", "priority 90 from 192.168.8.171 table 200")
+    assert calls[2] == ("device", "reapply", "funk0")
+    await w.separate()
+    assert len(calls) == 4                                  # nur nachgesehen
+    show[0] = "IP4.ADDRESS[1]:10.0.0.7/24\nIP4.GATEWAY:10.0.0.1\n"
+    await w.separate()
+    assert calls[5][-3:] == ("", "ipv4.routing-rules", "")
+    n = len(calls)
+    show[0] = ""
+    await w.separate()
+    assert len(calls) == n + 1 and w.separated is None
+
+
+async def test_repeater_status(world, monkeypatch):
     m, c, dev = world
     state = lambda: m.snapshot()["repeater"]
     assert state() is None
@@ -933,6 +970,14 @@ async def test_repeater_status(world):
     assert state() is False
     # Das Passwort bekommt nur der echte Repeater, und nicht waehrend einer Aenderung
     m.s.repeater_ip = "192.168.10.3"
+    monkeypatch.setattr("blindcontrol.manager.cable_out", lambda: False)
+    m.repeater_seen = None
+    await c.post("/api/repeater", json={})              # fremdes Geraet zaehlt nicht
+    assert m.repeater_seen is None
+    m.repeater_alive()
+    assert state() is True
+    monkeypatch.setattr("blindcontrol.manager.cable_out", lambda: True)
+    assert state() is False                             # Kabel abgezogen: sofort
     assert m.repeater_answer("192.168.10.3") == {"hotspot": "simulation"} and m.repeater_answer("192.168.10.9") == {}
     m.job["running"] = True
     assert m.repeater_answer("192.168.10.3") == {}
@@ -996,6 +1041,12 @@ async def test_repeater_radio(tmp_path, monkeypatch):
     active[0], r.last_command[0] = "x", -1000.0
     r.keep_hotspot()
     assert "up" not in calls[-1]  # laeuft schon
+    assert r.wlan == ["In Ordnung"]
+    fine = r.nmcli
+    r.nmcli = lambda *a, **k: (0, "", "") if "--active" in a else (4, "", "kein Geraet")
+    r.keep_hotspot()
+    assert r.wlan == ["Hotspot startet nicht"]
+    r.nmcli = fine
 
 
 def test_sysinfo(tmp_path):
@@ -1024,9 +1075,9 @@ def test_sysinfo(tmp_path):
     assert s.read()["low"]  # bleibt kurz sichtbar
     s.low_at -= 601
     assert not s.read()["low"]
-    assert clean(i) == i
+    assert clean(i) == i | {"wlan": ""}
     bad = clean({"temp": "<b>", "uptime": -1, "free": True, "mem": float("nan"), "model": 5, "version": "x" * 500, "hot": 1, "ip": "x"})
-    assert bad == dict.fromkeys(("temp", "uptime", "free", "total", "mem")) | {"model": "", "version": "x" * 60, "hot": False, "low": False}
+    assert bad == dict.fromkeys(("temp", "uptime", "free", "total", "mem")) | {"model": "", "version": "x" * 60, "wlan": "", "hot": False, "low": False}
 
 
 async def test_system_info(world):
@@ -1377,3 +1428,30 @@ repeater.ThreadingHTTPServer(("127.0.0.1", {rep_port}), repeater.Handler).serve_
         if p:
             p.terminate()
         subprocess.run(["bash", "-c", f"kill $(cat {tmp_path}/pid)"])
+
+
+async def test_touch_correction(world):
+    m, c, _ = world
+    good = [1.05, 0.01, -0.02, 0.0, 0.98, 0.01]
+    assert (await c.put("/api/screen", json={"touch": good})).status == 200
+    assert (await c.put("/api/screen", json={"after": 10})).status == 200
+    assert m.store.settings["screen"]["touch"] == good
+    for bad in ([3, 0, 0, 0, 1, 0], [1, 0, 0], "x", [1, 0, None, 0, 1, 0]):
+        assert (await c.put("/api/screen", json={"touch": bad})).status == 400
+    assert m.store.settings["screen"]["touch"] == good
+
+
+async def test_repeater_wlan_fault(world):
+    m, c, _ = world
+    m.repeater_alive()
+    m.set_repeater_info({"model": "Pi", "wlan": "In Ordnung"}, "192.168.10.3")
+    assert "wlan:repeater" not in m.faults()
+    m.set_repeater_info({"model": "Pi", "wlan": "Chip meldet sich nicht"}, "192.168.10.3")
+    assert "wlan:repeater" in m.faults() and m.repeater_info["wlan"] == "Chip meldet sich nicht"
+
+
+def test_shellys_only_behind_repeater():
+    """Shellys werden nur mit der Adresse des LAN-Kabels angesprochen, nie im Heimnetz."""
+    env = {"BC_REPEATER_IP": "192.168.10.3", "BC_SCAN_NETS": "192.168.8.1/24,192.168.10.2/24"}
+    assert Settings(env).lan_ip == "192.168.10.2"
+    assert Settings({}).lan_ip == "" and Settings(env | {"BC_SIM": "1"}).lan_ip == ""

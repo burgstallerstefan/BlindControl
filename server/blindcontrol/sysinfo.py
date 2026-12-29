@@ -16,6 +16,13 @@ def text(path):
         return ""
 
 
+def cable_out(root="/"):
+    """True, wenn in keiner LAN-Buchse ein Kabel mit eingeschalteter Gegenstelle steckt."""
+    ports = [text(n + "/carrier") for n in glob.glob(root + "sys/class/net/*")
+             if os.path.exists(n + "/device") and not os.path.exists(n + "/wireless")]
+    return bool(ports) and all(p == "0" for p in ports)
+
+
 def clean(d):
     """Angaben des Repeaters kommen ueber das Netz, nur erwartete Werte uebernehmen."""
     out = {}
@@ -24,6 +31,7 @@ def clean(d):
         out[k] = v if type(v) in (int, float) and lo <= v <= hi else None
     for k in ("model", "version"):
         out[k] = d[k][:60] if isinstance(d.get(k), str) else ""
+    out["wlan"] = d["wlan"][:160] if isinstance(d.get("wlan"), str) else ""
     out["hot"], out["low"] = d.get("hot") is True, d.get("low") is True
     return out
 

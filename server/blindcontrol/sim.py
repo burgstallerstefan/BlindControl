@@ -135,6 +135,9 @@ class SimWifi:
     async def internet(self):
         return {"lan": False, "radio": True, "wlan": self.home}
 
+    async def separate(self):
+        pass
+
     async def internet_scan(self):
         await asyncio.sleep(1)
         return [{"ssid": "Zuhause", "signal": 82, "secured": True}, {"ssid": "Gast", "signal": 40, "secured": False}]

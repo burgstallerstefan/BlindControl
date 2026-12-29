@@ -79,12 +79,16 @@ function drawKeyboard() {
     type: "button", tabIndex: -1, class: k === " " ? "space" : "", onpointerdown: e => { e.preventDefault(); press(k); }
   }, label(k))))));
 }
-if (kiosk) document.addEventListener("focusin", e => {
-  if (e.target.tagName !== "INPUT" || e.target.type === "file") return;
-  target = e.target; signs = false; form.classList.add("kbd-open"); shift = !target.value && target.type === "text" && target.inputMode !== "decimal";
+/* Am Touchscreen ohne Tastatur gilt das Fenster dem Browser nicht als aktiv und focusin bleibt aus.
+   Deshalb wird die Tastatur beim Antippen direkt geoeffnet. */
+function openKeyboard(i) {
+  if (!kiosk || i?.tagName !== "INPUT" || i.type === "file" || (i === target && !$("#kbd").hidden)) return;
+  target?.classList.remove("typing"); i.classList.add("typing");
+  target = i; signs = false; form.classList.add("kbd-open"); shift = !target.value && target.type === "text" && target.inputMode !== "decimal";
   form.append($("#kbd")); $("#kbd").hidden = false; drawKeyboard();
   target.scrollIntoView({ block: "start" });
-});
+}
+document.addEventListener("focusin", e => openKeyboard(e.target));
 const secs = i => parseFloat(String(i.value).replace(",", ".")) || undefined;
 
 /* ---------- Navigation ---------- */
@@ -134,6 +138,58 @@ function drawLock() {
     ...w.days.filter(d => d.date > S.clock.date).slice(0, 3).map(d => el("div", { class: "d" }, new Date(d.date + "T12:00").toLocaleDateString("de-AT", { weekday: "short" }), icon(d.icon), `${d.max}° / ${d.min}°`))] : []));
 }
 lock.addEventListener("click", lockOff); // erst beim Loslassen, damit der Tipp nichts darunter ausloest
+/* Touch einstellen: Vier Ecken antippen, daraus entsteht eine affine Korrektur in Anteilen des ungedrehten Bildschirms */
+let calib = null;
+const grad = () => parent === window ? 0 : S?.screen.rotate || (innerWidth > innerHeight ? 180 : 90);
+const toPanel = (x, y) => { const u = x / innerWidth, v = y / innerHeight; return { 0: [u, v], 90: [v, 1 - u], 180: [1 - u, 1 - v], 270: [1 - v, u] }[grad()]; };
+const fromPanel = (p, q) => { const [u, v] = { 0: [p, q], 90: [1 - q, p], 180: [1 - p, 1 - q], 270: [q, 1 - p] }[grad()]; return [u * innerWidth, v * innerHeight]; };
+const affine = ([a, b, c, d, e, f], p, q) => [a * p + b * q + c, d * p + e * q + f];
+const clampTo = (v, max) => Math.max(0, Math.min(max - 1, v));
+function corrected(x, y) {
+  const t = S?.screen.touch;
+  if (!t) return [x, y];
+  const [u, v] = fromPanel(...affine(t, ...toPanel(x, y)));
+  return [clampTo(u, innerWidth), clampTo(v, innerHeight)];
+}
+function fit(from, to) { // kleinste Quadrate
+  const solve = k => {
+    const m = [0, 1, 2].map(i => [0, 1, 2, 3].map(j => from.reduce((s, [p, q], n) => { const r = [p, q, 1, to[n][k]]; return s + r[i] * r[j]; }, 0)));
+    for (let i = 0; i < 3; i++) for (let r = 0; r < 3; r++) if (r !== i) { const g = m[r][i] / m[i][i]; for (let j = 0; j < 4; j++) m[r][j] -= g * m[i][j]; }
+    return m.map((r, i) => r[3] / r[i]);
+  };
+  return [...solve(0), ...solve(1)];
+}
+function calibrate(hint) {
+  const spots = [[.1, .12], [.9, .12], [.9, .88], [.1, .88], [.5, .5]], got = [], box = $("#calib");
+  let raw = [], timer, idle, at = Date.now();
+  const end = text => { clearTimeout(timer); clearTimeout(idle); calib = null; box.hidden = true; if (text) toast(text); };
+  const next = () => {
+    const [u, v] = spots[got.length];
+    $("i", box).style.left = u * 100 + "%"; $("i", box).style.top = v * 100 + "%";
+    $("p", box).textContent = `${hint ? hint + " " : ""}Tipp genau auf die Mitte des Kreuzes (${got.length + 1} von ${spots.length}).`;
+    raw = []; at = Date.now();
+    clearTimeout(idle); idle = setTimeout(() => end("Touch nicht verändert"), 30000);
+  };
+  const take = () => {
+    const mid = k => raw.map(r => r[k]).sort((a, b) => a - b)[raw.length >> 1], [u, v] = spots[got.length], x = mid(0), y = mid(1);
+    if (Math.hypot(x / innerWidth - u, y / innerHeight - v) > .25) { hint = "Das war zu weit daneben."; return next(); }
+    hint = ""; got.push(toPanel(x, y));
+    if (got.length < spots.length) return next();
+    const want = spots.map(([a, b]) => toPanel(a * innerWidth, b * innerHeight)), t = fit(got.slice(0, 4), want.slice(0, 4)), [p, q] = affine(t, ...got[4]);
+    if (Math.hypot(p - want[4][0], q - want[4][1]) > .04) { end(); return calibrate("Das war noch ungenau, bitte noch einmal."); }
+    end(); api("PUT", "screen", { touch: t }).then(r => r && toast("Touch ist eingestellt"));
+  };
+  calib = (type, x, y) => {
+    touched = Date.now();
+    if (at + 400 > Date.now()) return; // der vorige Tipp klingt noch nach
+    clearTimeout(timer);
+    if (type === "down" || type === "move") raw.push([x, y]);
+    else if (raw.length) timer = setTimeout(take, 200);
+  };
+  box.hidden = false; next();
+}
+$("#do-touch").hidden = !kiosk;
+$("#do-touch").onclick = () => calibrate();
 const trail = []; // Rohdaten der letzten Beruehrungen fuer die Diagnose
 /* Druckempfindliche Displays zittern, verlieren den Finger beim Wischen fuer Augenblicke und springen einzelne Male.
    Der Browser macht daraus falsche Klicks. Am Touchscreen entscheidet deshalb die App, was Tippen, Ziehen und Schieben ist.
@@ -160,7 +216,8 @@ if (kiosk) {
     if (o.far > NEAR || o.end - o.time > 1200 || (o.box && Math.abs(o.y - o.y0) > 12)) return; // zuletzt: ein kurzer Ansatz zum Schieben
     const t = o.t.isConnected ? o.t : document.elementFromPoint(o.x0, o.y0); // inzwischen neu gezeichnet
     if (!t || t.closest(":disabled")) return;
-    t.closest("input")?.focus();
+    const i = t.closest("input") || t.closest("label")?.control;
+    if (i) { i.focus(); openKeyboard(i); }
     fire(t, "click", o.x0, o.y0);
   };
   const move = (x, y, now) => {
@@ -173,17 +230,19 @@ if (kiosk) {
     g.x = x; g.y = y; g.at = now;
   };
   const finger = (type, x, y) => {
+    if (calib) return calib(type, x, y);
+    if (x != null) [x, y] = corrected(x, y);
     const now = performance.now();
     if ($("#kbd").hidden) { trail.push([Math.round(now), type, Math.round(x), Math.round(y)].join(" ")); if (trail.length > 2500) trail.splice(0, 500); } // nie, was getippt wird
     if (type === "down") {
       clearTimeout(lifted);
-      if (g && Math.hypot(x - g.x, y - g.y) < 150) { if (g.slide) { g.x = x; g.y = y; g.at = now; } else move(x, y, now); return; } // nur kurz verloren
+      if (g && Math.hypot(x - g.x, y - g.y) < (g.key ? 25 : 150)) { if (g.slide) { g.x = x; g.y = y; g.at = now; } else move(x, y, now); return; } // nur kurz verloren
       finish();
       cancelAnimationFrame(glide);
       const t = document.elementFromPoint(x, y);
       if (!t) return;
-      const b = box(t);
-      g = { t, x, y, x0: x, y0: y, time: now, at: now, far: 0, v: 0, box: b, slide: !!b && now - slid < 300 }; // gleich nach dem Schieben wird weitergeschoben
+      const key = !!t.closest("#kbd"), b = key ? null : box(t); // schnelles Tippen verschluckt keine Taste
+      g = { t, key, x, y, x0: x, y0: y, time: now, at: now, far: 0, v: 0, box: b, slide: !!b && now - slid < 300 }; // gleich nach dem Schieben wird weitergeschoben
       if (!g.slide) fire(t, "pointerdown", x, y);
     } else if (!g) return;
     else if (type === "move") move(x, y, now);
@@ -253,7 +312,7 @@ function renderPis() {
   if (!changed("pis", [S.system, S.repeater])) return;
   const num = v => String(v).replace(".", ",");
   $("#pis").replaceChildren(...pis().map(([name, i]) => el("div", { class: "item pi" }, el("span", {}, el("b", {}, name), i.model && el("small", {}, i.model),
-    el("dl", {}, ...[["Temperatur", i.temp != null && `${i.temp} °C`, i.hot], ["Strom", i.model && (i.low ? "Zu schwach" : "In Ordnung"), i.low], ["Version", i.version], ["Läuft seit", i.uptime != null && since(i.uptime)],
+    el("dl", {}, ...[["Temperatur", i.temp != null && `${i.temp} °C`, i.hot], ["Strom", i.model && (i.low ? "Zu schwach" : "In Ordnung"), i.low], ["WLAN", i.wlan, i.wlan !== "In Ordnung"], ["Version", i.version], ["Läuft seit", i.uptime != null && since(i.uptime)],
       ["Speicher frei", i.free != null && `${num(i.free)} von ${num(i.total)} GB`], ["RAM belegt", i.mem != null && `${i.mem} %`], ["IP-Adresse", i.ip || S.net.ip]]
       .filter(r => r[1]).map(([t, v, bad]) => el("div", bad ? { class: "bad" } : {}, el("dt", {}, t), el("dd", {}, v))))))),
     ...(S.repeater ? S.system.repeater ? [] : ["Noch keine Werte erhalten"] : [S.repeater == null ? "Hat sich noch nie gemeldet" : "Nicht verbunden"]).map(t => el("div", { class: "item" }, el("span", {}, el("b", {}, "Repeater"), el("small", {}, t)))));
@@ -266,6 +325,7 @@ function alarms() {
   for (const [name, i] of pis()) {
     const at = i === S.system.main ? "main" : "repeater";
     if (i.hot) list.push([name, `Zu heiß (${i.temp} °C). Für Luft sorgen, nicht in die Sonne oder ein geschlossenes Gehäuse.`, "hot:" + at]);
+    if (i.wlan && i.wlan !== "In Ordnung") list.push([name, `Der Hotspot für die Shellys läuft nicht: ${i.wlan}`, "wlan:" + at]);
     if (i.low) list.push([name, "Zu wenig Strom. Netzteil mit 5 V und 2,5 A und ein kurzes Kabel verwenden.", "low:" + at]);
   }
   if (!S.clock.ok) list.push(["Uhrzeit", "Nicht bestätigt, Zeitpläne pausieren.", "uhr"]);
@@ -492,7 +552,7 @@ $("#clock-set").onclick = () => {
 /* ---------- Einrichtung ---------- */
 const choice = (t, sub, fn) => el("button", { type: "button", class: "item", onclick: fn }, el("span", {}, el("b", {}, t), el("small", {}, sub)), icon("next"));
 function addDialog() {
-  const go = p => () => { dlg.close(); show("setup"); api("POST", p, {}); };
+  const go = p => () => { dlg.close(); show("setup"); $("#page").scrollTo(0, 0); api("POST", p, {}); };
   dialog("Rollladen hinzufügen", [el("div", { class: "group" },
     choice("Neuer Shelly", "Frisch ausgepackt oder zurückgesetzt", () => confirmBox("Neue Shellys suchen", "Der Hotspot ist dafür etwa eine Minute aus. Vorhandene Rollläden lassen sich so lange nur am Wandtaster bedienen.", "Suchen", go("setup/wifi-scan"))),
     choice("Shelly ist schon im Netz", "Sucht alle verbundenen Geräte", go("setup/scan")))], []);
@@ -516,8 +576,31 @@ async function placeDialog(then) {
     })())], []);
 }
 $("#do-place").onclick = () => placeDialog();
+/* Suche und Verbinden laufen sichtbar im selben Fenster */
+let netBox = null;
+function netDialog(path, data) {
+  netBox = el("div", { class: "list" });
+  dialog("WLAN auswählen", [netBox], [el("button", { type: "button", id: "net-again", onclick: () => netDialog("internet/scan", {}) }, "Neu suchen")]);
+  drawNet(true);
+  api("POST", path, data).then(x => x || (S.job.running && S.job.kind.startsWith("internet")) ? drawNet() : dlg.close()); // laeuft schon: einfach mitansehen
+}
+function drawNet(fresh) {
+  if (!netBox?.isConnected) return;
+  const j = S.job, busy = fresh || j.running || !j.kind.startsWith("internet");
+  $("#net-again").disabled = busy;
+  const text = busy ? (!fresh && j.text) || "Einen Moment …" : j.error || j.text;
+  netBox.replaceChildren(...[text && el("div", { class: "note" + (!busy && j.error ? " err" : "") }, busy && el("span", { class: "spin" }), el("span", {}, text)),
+    ...(busy ? [] : j.results).map(r => el("div", { class: "row" }, el("div", { class: "t" }, el("b", {}, r.ssid), el("span", {}, `Signal ${r.signal} %${r.secured ? "" : ", ohne Passwort"}`)),
+      el("div", { class: "acts" }, el("button", { type: "button", class: "primary", onclick: () => {
+        const go = password => netDialog("internet/connect", { ssid: r.ssid, password });
+        if (!r.secured) return go("");
+        const [f, i] = field("WLAN-Passwort", { autocapitalize: "off", maxLength: 63 });
+        dialog(r.ssid, [f], [el("button", { type: "button", class: "primary", onclick: () => go(i.value) }, "Verbinden")]);
+        openKeyboard(i);
+      } }, "Verbinden"))))].filter(Boolean));
+}
 $("#do-net").onclick = () => {
-  const n = S.net, scan = () => { dlg.close(); api("POST", "internet/scan", {}); };
+  const n = S.net, scan = () => netDialog("internet/scan", {});
   if (!n.radio) return dialog("Internet", [el("p", {}, n.lan ? "Der Main-Pi ist per Kabel mit dem Internet verbunden." : "Der Main-Pi hat keinen Internetzugang."),
     el("p", { class: "muted" }, n.lan ? "Mehr ist nicht nötig." : n.funk && n.funk !== "bereit" ? `Das WLAN des Main-Pi geht nicht: ${n.funk}` : "Das WLAN des Main-Pi ist noch nicht bereit. Bitte kurz warten oder ihn neu starten.")], []);
   dialog("Internet", [el("p", {}, n.wlan ? `Verbunden mit ${n.ssid || "WLAN"}.` : n.ssid ? `${n.ssid} ist gerade nicht erreichbar.` : n.lan ? "Per Kabel verbunden." : "Noch nicht verbunden.")],
@@ -528,7 +611,7 @@ $("#do-pass").onclick = () => {
   const abc = "abcdefghkmnpqrstuvwxyz23456789", rnd = crypto.getRandomValues(new Uint32Array(14));
   const [f, i] = field("Neues Passwort (8 bis 63 Zeichen)", { value: [...rnd].map(x => abc[x % abc.length]).join(""), maxLength: 63, autocapitalize: "off" });
   dialog("Hotspot-Passwort ändern", [f, el("p", { class: "muted" }, "Am besten jetzt notieren. Alle Shellys müssen eingeschaltet und verbunden sein, auch noch nicht angelegte. Der Vorgang dauert einige Minuten, bitte so lange nichts ausschalten.")],
-    [el("button", { type: "button", class: "primary", onclick: async () => { if (await api("POST", "setup/password", { password: i.value })) dlg.close(); } }, "Ändern")]);
+    [el("button", { type: "button", class: "primary", onclick: async () => { if (await api("POST", "setup/password", { password: i.value })) { dlg.close(); $("#page").scrollTo(0, 0); } } }, "Ändern")]);
 };
 $("#do-rotate").onclick = () => {
   const sel = new Set([S.screen.rotate ?? 0]);
@@ -647,7 +730,8 @@ function renderSetup() {
     const b = S.blinds.find(x => x.id === j.blind);
     if (b && !dlg.open) whichWindow(b);
   }
-  $("#job").hidden = !j.text && !j.error;
+  if (changed("net", [j.kind, j.running, j.text, j.error, j.results])) drawNet();
+  $("#job").hidden = (!j.text && !j.error) || (j.kind.startsWith("internet") && !!netBox?.isConnected);
   $("#job").classList.toggle("err", !!j.error); $("#job .spin").hidden = !j.running;
   $("#job-text").textContent = j.error || j.text;
   for (const b of ["#do-add", "#do-net", "#do-pass", "#usb-save", "#usb-load", "#usb-report"]) $(b).disabled = j.running;
@@ -661,14 +745,7 @@ function renderSetup() {
   $("#rotate-text").textContent = S.screen.rotate ? `${S.screen.rotate}° gedreht` : "Nicht gedreht";
   if (kiosk && S.screen.rotate != null) window.webkit?.messageHandlers?.drehung?.postMessage(String(S.screen.rotate));
   $("#update-text").textContent = [`Version ${S.version}`, S.auto_update && u.check, u.last, S.repeater && "Gilt für beide Pis"].filter(Boolean).join(". ");
-  if (changed("results", [j.kind, j.results, S.blinds.map(b => b.ip)])) $("#results").replaceChildren(...j.results.map(r => {
-    if (j.kind.startsWith("internet")) return el("div", { class: "row" }, el("div", { class: "t" }, el("b", {}, r.ssid), el("span", {}, `Signal ${r.signal} %${r.secured ? "" : ", ohne Passwort"}`)),
-      el("div", { class: "acts" }, el("button", { class: "primary", onclick: () => {
-        const go = pw => api("POST", "internet/connect", { ssid: r.ssid, password: pw }).then(x => x && dlg.close());
-        if (!r.secured) return go("");
-        const [f, i] = field("WLAN-Passwort", { autocapitalize: "off", maxLength: 63 });
-        dialog(r.ssid, [f], [el("button", { type: "button", class: "primary", onclick: () => go(i.value) }, "Verbinden")]);
-      } }, "Verbinden")));
+  if (changed("results", [j.kind, j.results, S.blinds.map(b => b.ip)])) $("#results").replaceChildren(...(j.kind.startsWith("internet") ? [] : j.results).map(r => {
     if (r.ssid) return el("div", { class: "row" }, el("div", { class: "t" }, el("b", {}, r.ssid), el("span", {}, `Signal ${r.signal} %`)),
       el("div", { class: "acts" }, el("button", { class: "primary", onclick: () => {
         const go = async pw => { if (await api("POST", "setup/onboard", { ssid: r.ssid, password: pw })) { dlg.close(); awaiting = true; } };

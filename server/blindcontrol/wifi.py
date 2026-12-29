@@ -1,5 +1,6 @@
 """WLAN ueber NetworkManager: Heimnetz am Main-Pi, Hotspot fuer die Shellys am Repeater. Ohne Shell, daher keine Befehlseinschleusung."""
 import asyncio
+import ipaddress
 import re
 
 import aiohttp
@@ -7,6 +8,7 @@ import aiohttp
 SETUP_CON = "blindcontrol-setup"
 INTERNET_CON = "blindcontrol-internet"
 REPEATER_PORT = 8011
+TABLE = 200  # Routentabelle fuer das Heimnetz
 
 
 class WifiError(Exception):
@@ -30,7 +32,7 @@ def default_route_devices(table):
 
 class Wifi:
     def __init__(self, settings):
-        self.s = settings
+        self.s, self.separated = settings, None
 
     async def nmcli(self, *args, timeout=60):
         try:
@@ -130,7 +132,29 @@ class Wifi:
             await self.internet_forget()
             raise WifiError(f"Verbindung mit {ssid} fehlgeschlagen. Stimmt das Passwort?")
 
+    async def separate(self):
+        """Hat das Heimnetz denselben Adressbereich wie der Hotspot oder das LAN-Kabel, gingen Antworten ans Handy
+        zum Repeater. Eine eigene Routentabelle fuer die Adresse im Heimnetz haelt beide Netze auseinander."""
+        out = await self.nmcli("-t", "-f", "IP4.ADDRESS,IP4.GATEWAY", "device", "show", self.s.internet_iface, timeout=15)
+        got = {k.split("[")[0]: v for k, _, v in (line.partition(":") for line in reversed(out.splitlines()))}
+        try:
+            me = ipaddress.IPv4Interface(got["IP4.ADDRESS"])
+        except (KeyError, ValueError):
+            return  # gerade nicht verbunden
+        gate = got.get("IP4.GATEWAY", "")
+        double = any(me.network.overlaps(n) for n in [*self.s.scan_nets, self.s.shelly_net])
+        want = (str(me), gate) if double else None
+        if want == self.separated:
+            return
+        routes = [f"{me.network} table={TABLE}"] + ([f"0.0.0.0/0 {gate} table={TABLE}"] if gate not in ("", "--") else [])
+        await self.nmcli("connection", "modify", "--temporary", "id", INTERNET_CON,
+                         "ipv4.routes", ", ".join(routes) if double else "",
+                         "ipv4.routing-rules", f"priority 90 from {me.ip} table {TABLE}" if double else "")
+        await self.nmcli("device", "reapply", self.s.internet_iface)
+        self.separated = want
+
     async def internet_forget(self):
+        self.separated = None
         try:
             await self.nmcli("connection", "delete", "id", INTERNET_CON)
         except WifiError:

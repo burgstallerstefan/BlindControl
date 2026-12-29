@@ -208,9 +208,25 @@ const JPG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwY
     let posts = 0; const count = r => { if (r.method() === "POST") posts++; }; touch.on("request", count);
     await touch.mouse.click(790, 64); await touch.waitForSelector("#lock", { state: "hidden" }); await touch.waitForTimeout(400); touch.off("request", count); eq(posts, 0, "Befehle beim Aufwecken");
   });
+  await story("Verschobener Touch wird eingestellt, Tastatur kommt auch ohne aktives Fenster", async () => {
+    const c = await b.newContext({ viewport: { width: 800, height: 480 }, hasTouch: true }), p = await c.newPage(), cdp = await c.newCDPSession(p); p.setDefaultTimeout(6000);
+    await p.addInitScript(() => addEventListener("focusin", e => e.stopImmediatePropagation(), true)); // wie am Pi ohne Tastatur
+    await p.goto(U + "/?kiosk=1"); await p.waitForSelector("#time:not(:text('--:--'))");
+    const skew = (x, y) => [(x - 40) * .92 + 10, (y - 6) * .96 + .02 * x], send = (type, pts) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: pts });
+    const tap = async (x, y, ms = 0) => { const [u, v] = skew(x, y); await send("touchStart", [{ x: Math.max(0, u), y: Math.max(0, v) }]); await p.waitForTimeout(30); await send("touchEnd", []); await p.waitForTimeout(ms); };
+    const on = async (l, ms = 250) => { await l.scrollIntoViewIfNeeded(); const r = await l.boundingBox(); await tap(r.x + r.width / 2, r.y + r.height / 2, ms); };
+    await p.evaluate(() => { show("setup"); document.querySelector("#do-touch").click(); }); await p.waitForTimeout(450);
+    for (const [u, v] of [[.1, .12], [.9, .12], [.9, .88], [.1, .88], [.5, .5]]) await tap(u * 800, v * 480, 700);
+    await p.waitForSelector("#calib", { state: "hidden" }); await until(async () => (await state()).screen.touch, "Korrektur gespeichert"); await p.waitForTimeout(300);
+    await on(p.locator("#do-net")); await on(p.locator("#dlg >> text=WLAN suchen")); const row = p.locator("#dlg .row", { hasText: "Zuhause" }); await row.waitFor(); await on(row.locator("button"));
+    await p.waitForSelector("#kbd:visible"); const key = k => p.locator("#kbd button", { hasText: new RegExp(`^${k}$`, "i") });
+    for (const k of "werter") await on(key(k), 0); // schnell hintereinander
+    await p.waitForTimeout(300); eq((await p.locator("#dlg input").inputValue()).toLowerCase(), "werter", "getippt");
+    await call("PUT", "screen", { touch: [1, 0, 0, 0, 1, 0] }); await c.close();
+  });
   await story("Internet: falsches, dann richtiges Passwort", async () => {
-    const go = async pw => { await nav(touch, "setup"); await touch.click("#do-net"); await touch.click("text=WLAN suchen"); await jobDone(); await touch.locator("#results .row", { hasText: "Zuhause" }).locator("button").click(); await touch.locator("#dlg input").fill(pw); await touch.locator("#dlg .primary").click(); await touch.waitForTimeout(300); await jobDone(); };
-    await go("falsch123"); await touch.waitForSelector("#job.err >> text=Stimmt das Passwort"); await go("richtig1"); await touch.waitForSelector("#net-text >> text=Verbunden mit Zuhause");
+    const go = async pw => { await nav(touch, "setup"); await touch.click("#do-net"); await touch.click("text=WLAN suchen"); await jobDone(); const row = touch.locator("#dlg .row", { hasText: "Zuhause" }); await row.waitFor(); const y = (await row.boundingBox()).y; if (y < 0 || y > 480) throw Error("Liste nicht sichtbar"); await row.locator("button").click(); await touch.locator("#dlg input").fill(pw); await touch.locator("#dlg .primary").click(); await touch.waitForTimeout(300); await jobDone(); };
+    await go("falsch123"); await touch.waitForSelector("#dlg .note.err >> text=Stimmt das Passwort"); await touch.click("#dlg >> text=Abbrechen"); await go("richtig1"); await touch.waitForSelector("#dlg >> text=Mit Zuhause verbunden"); await touch.click("#dlg >> text=Abbrechen"); await touch.waitForSelector("#net-text >> text=Verbunden mit Zuhause");
   });
   let zip;
   await story("Backup am Handy speichern", async () => {

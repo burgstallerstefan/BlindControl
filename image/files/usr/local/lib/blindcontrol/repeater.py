@@ -22,7 +22,7 @@ STATE = "/var/lib/blindcontrol/hotspot.json"
 PORT = 8011
 lock = threading.RLock()
 last_command = [-1000.0]
-version = [""]
+version, wlan, answer = [""], [""], [{}]
 
 
 def nmcli(*args, timeout=60):
@@ -132,11 +132,33 @@ def keep_hotspot():
         return
     code, out, _ = nmcli("-t", "-f", "NAME", "connection", "show", "--active")
     if code == 0 and HOTSPOT not in out.split():
-        nmcli("--wait", "30", "connection", "up", "id", HOTSPOT)
+        code, _, _ = nmcli("--wait", "30", "connection", "up", "id", HOTSPOT)
+    if code == 0:
+        wlan[0] = "In Ordnung"
+        return
+    try:
+        with open("/run/blindcontrol/funk.txt", encoding="utf-8") as f:
+            chip = f.read().strip()
+    except OSError:
+        chip = ""
+    wlan[0] = chip if chip not in ("", "bereit") else "Hotspot startet nicht"
+
+
+def radio_loop():
+    """Eigener Faden: Haengt das WLAN, bleibt der Repeater fuer den Main-Pi trotzdem sichtbar."""
+    while True:
+        try:
+            with lock:
+                if answer[0].get("hotspot") and time.monotonic() - last_command[0] > 20:
+                    use_password(answer[0]["hotspot"])
+                keep_hotspot()
+        except Exception as e:
+            print(f"Repeater: {e!r}", flush=True)
+        time.sleep(15)
 
 
 def report(system):
-    req = urllib.request.Request(f"http://{MAIN}/api/repeater", json.dumps(system.read()).encode(),
+    req = urllib.request.Request(f"http://{MAIN}/api/repeater", json.dumps(system.read() | {"wlan": wlan[0]}).encode(),
                                  {"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=5) as r:
         return json.loads(r.read(5000))
@@ -149,18 +171,16 @@ def main():
     system, n, version[0] = System(__version__), 0, __version__
     bridge()
     threading.Thread(target=ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever, daemon=True).start()
+    threading.Thread(target=radio_loop, daemon=True).start()
     while True:
         try:
             system.watch()
             if n % 3 == 0:
                 try:
-                    answer = report(system)
+                    got = report(system)
                 except (OSError, ValueError):
-                    answer = {}  # Main-Pi gerade nicht erreichbar, der Hotspot laeuft trotzdem
-                with lock:
-                    if isinstance(answer, dict) and answer.get("hotspot") and time.monotonic() - last_command[0] > 20:
-                        use_password(answer["hotspot"])
-                    keep_hotspot()
+                    got = {}  # Main-Pi gerade nicht erreichbar, der Hotspot laeuft trotzdem
+                answer[0] = got if isinstance(got, dict) else {}
         except Exception as e:
             print(f"Repeater: {e!r}", flush=True)
         n += 1
