@@ -887,7 +887,7 @@ function renderSetup() {
   $("#rotate-text").textContent = S.screen.rotate ? `${S.screen.rotate}° gedreht` : "Nicht gedreht";
   if (kiosk && S.screen.rotate != null) window.webkit?.messageHandlers?.drehung?.postMessage(String(S.screen.rotate));
   $("#update-text").textContent = [`Version ${S.version}`, u.running ? `Version ${u.running} wird gerade eingespielt` : S.auto_update && u.check, u.last, S.repeater && "Gilt für beide Pis"].filter(Boolean).join(". ");
-  if (changed("results", [j.kind, j.results, S.blinds.map(b => b.ip)])) { const list = j.kind.startsWith("internet") ? [] : j.results, free = list.filter(r => r.ssid || !adopted(r) && ["switch", "cover"].includes(r.profile)); $("#results").replaceChildren(...(free.length > 1 && !j.running ? [el("button", { class: "primary", onclick: () => manyDialog(free) }, "Alle anlegen …")] : []), ...list.map(r => {
+  if (changed("results", [j.kind, j.running, j.results, S.blinds.map(b => b.ip)])) { const list = j.kind.startsWith("internet") ? [] : j.results, free = list.filter(r => r.ssid || !adopted(r) && ["switch", "cover"].includes(r.profile)); $("#results").replaceChildren(...(free.length > 1 && !j.running ? [el("button", { class: "primary", onclick: () => manyDialog(free) }, "Alle anlegen …")] : []), ...list.map(r => {
     if (r.ssid) return el("div", { class: "row" }, el("div", { class: "t" }, el("b", {}, r.ssid), el("span", {}, `Signal ${r.signal} %`)),
       el("div", { class: "acts" }, el("button", { class: "primary", onclick: () => {
         const go = async pw => { if (await api("POST", "setup/onboard", { ssid: r.ssid, password: pw })) { dlg.close(); awaiting = true; } };
