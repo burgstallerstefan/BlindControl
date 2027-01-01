@@ -11,6 +11,10 @@ class ShellyError(Exception):
     pass
 
 
+class ShellyGone(ShellyError):
+    """Gar keine Antwort: kann ein kurzer Aussetzer im WLAN sein."""
+
+
 class Shelly:
     def __init__(self, session, ip):
         self.session, self.ip = session, ip
@@ -24,7 +28,7 @@ class Shelly:
                     raise ShellyError("Shelly ist mit Passwort geschützt")
                 d = await r.json(content_type=None)
         except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError) as e:
-            raise ShellyError("Shelly nicht erreichbar") from e
+            raise ShellyGone("Shelly nicht erreichbar") from e
         if not isinstance(d, dict):
             raise ShellyError("Unerwartete Antwort")
         if d.get("error"):

@@ -997,6 +997,50 @@ async def test_separate_networks():
     assert len(calls) == n + 1 and w.separated is None
 
 
+async def test_separate_shellys_apart():
+    """Gleicher Adressbereich: Der Weg ueber den Repeater gilt nur noch fuer die Shelly-Steuerung."""
+    calls, cable, home = [], ["end0:blindcontrol-lan\n"], ["192.168.8"]
+
+    class W(Wifi):
+        async def nmcli(self, *a, timeout=60):
+            calls.append(a)
+            if "show" in a:
+                return f"IP4.ADDRESS[1]:{home[0]}.171/24\nIP4.GATEWAY:{home[0]}.1\n"
+            return "funk0:blindcontrol-internet\n" + cable[0] if a[-1] == "device" else ""
+    w = W(Settings({"BC_REPEATER_IP": "192.168.10.3", "BC_SCAN_NETS": "192.168.8.1/24,192.168.10.2/24"}))
+    await w.separate()
+    assert calls[-3][4:] == ("blindcontrol-lan", "ipv4.routes",
+                             "192.168.8.0/24 192.168.10.3 table=201, 192.168.33.0/24 192.168.10.3 table=201",
+                             "ipv4.routing-rules", "priority 80 from 192.168.10.2 table 201", "ipv4.route-metric", "-1")
+    assert calls[-1] == ("device", "reapply", "end0") and w.separated
+    w.separated, cable[0] = None, "end0:\n"      # Kabel steckt noch nicht: Profil trotzdem vorbereiten
+    await w.separate()
+    assert calls[-2][4] == "blindcontrol-lan" and calls[-1][-1] == "device"
+    home[0] = "192.168.10"                       # Heimnetz wie das Kabel: dort nur noch der Repeater
+    await w.separate()
+    assert calls[-2][6].startswith("192.168.10.3/32, 192.168.8.0/24 ") and calls[-2][-2:] == ("ipv4.route-metric", "700")
+
+
+async def test_short_dropout_is_retried(world, monkeypatch):
+    """Antwortet ein Shelly beim Fahrbefehl kurz nicht, faehrt er trotzdem. Ein Stopp dazwischen gewinnt."""
+    from blindcontrol import manager
+    m, c, dev = world
+    b, d = m.add("A", "127.0.8.3"), dev["127.0.8.3"]
+    await until(lambda: m.rt[b["id"]].online)
+    monkeypatch.setattr(manager, "RETRY", (0.6, 1))
+    d.offline_until = time.monotonic() + 0.4
+    r = await (await c.post("/api/all/close", json={})).json()
+    assert r["failed"] == [] and d.state == "closing"
+    await until(lambda: m.rt[b["id"]].online)
+    d.offline_until = time.monotonic() + 0.4
+    run = asyncio.create_task(c.post("/api/all/open", json={}))
+    await asyncio.sleep(0.5)
+    await c.post(f"/api/blinds/{b['id']}/stop", json={})
+    await run
+    await asyncio.sleep(0.5)
+    assert d.state == "stopped" and not any(x[0] == "Cover.Open" for x in d.calls)
+
+
 async def test_repeater_status(world, monkeypatch):
     m, c, dev = world
     state = lambda: m.snapshot()["repeater"]

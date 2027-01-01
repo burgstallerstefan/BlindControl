@@ -7,8 +7,10 @@ import aiohttp
 
 SETUP_CON = "blindcontrol-setup"
 INTERNET_CON = "blindcontrol-internet"
+LAN_CON = "blindcontrol-lan"
 REPEATER_PORT = 8011
 TABLE = 200  # Routentabelle fuer das Heimnetz
+LAN_TABLE = 201  # Routentabelle fuer die Shellys hinter dem Repeater
 
 
 class WifiError(Exception):
@@ -151,7 +153,25 @@ class Wifi:
                          "ipv4.routes", ", ".join(routes) if double else "",
                          "ipv4.routing-rules", f"priority 90 from {me.ip} table {TABLE}" if double else "")
         await self.nmcli("device", "reapply", self.s.internet_iface)
+        if double:
+            await self.shellys_apart(me.network)
         self.separated = want
+
+    async def shellys_apart(self, home):
+        """Den Weg zu den Shellys nur noch fuer die eigene LAN-Adresse (so spricht manager.py sie an). Alles andere,
+        etwa ein Kalender auf einem NAS im Heimnetz, geht dann trotz gleicher Adressen uebers WLAN."""
+        if not (self.s.lan_ip and self.s.repeater_ip):
+            return
+        routes, metric = [f"{n} {self.s.repeater_ip} table={LAN_TABLE}" for n in (self.s.shelly_net, "192.168.33.0/24")], "-1"
+        if ipaddress.IPv4Address(self.s.lan_ip) in home:
+            # Auch das Kabel hat die Adressen des Heimnetzes: Dort liegt nur der Repeater, fuer den Rest hat das WLAN Vorrang
+            routes, metric = [f"{self.s.repeater_ip}/32", *routes], "700"
+        await self.nmcli("connection", "modify", "--temporary", "id", LAN_CON, "ipv4.routes", ", ".join(routes),
+                         "ipv4.routing-rules", f"priority 80 from {self.s.lan_ip} table {LAN_TABLE}", "ipv4.route-metric", metric)
+        # Steckt das Kabel gerade nicht, gilt das neue Profil von selbst ab dem Einstecken
+        out = await self.nmcli("-t", "-f", "DEVICE,CONNECTION", "device", timeout=15)
+        for dev in (r[0] for r in map(split_terse, out.splitlines()) if r[-1] == LAN_CON):
+            await self.nmcli("device", "reapply", dev)
 
     async def internet_forget(self):
         self.separated = None

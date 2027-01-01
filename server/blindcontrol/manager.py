@@ -17,7 +17,7 @@ import aiohttp
 
 from . import __version__
 from .config import STANDARD
-from .shelly import PROFILES, Shelly, ShellyError
+from .shelly import PROFILES, Shelly, ShellyError, ShellyGone
 from . import cal
 from .backup import read_backup, restore_photos, write_backup
 from .mdns import Name
@@ -28,6 +28,7 @@ from .store import clean_facing, clean_time, label, new_blind, parse_import
 from .wifi import REPEATER_PORT, RepeaterGone, WifiError
 
 START_GAP = 0.4  # Sekunden zwischen zwei Motorstarts
+RETRY = (1, 3)   # Sekunden bis zum naechsten Versuch, wenn ein Shelly beim Fahrbefehl kurz nicht antwortet
 CLOCK = r"([01]\d|2[0-3]):[0-5]\d"
 ACTIONS = {"open", "close", "stop"}
 SYNC_FLAG = "/run/systemd/timesync/synchronized"
@@ -315,8 +316,23 @@ class Manager:
 
     # ---------- Fahren ----------
     async def _command(self, b, method, params=None):
+        """Ein kurzer Aussetzer soll keinen Rollladen stehen lassen. Ein neuerer Befehl hat immer Vorrang."""
         r = self.rt[b["id"]]
         r.seq += 1
+        seq = r.seq
+        # Mit Dauer nicht wiederholen: Kam der Befehl doch an, liefe der Motor doppelt so lang
+        waits = RETRY if r.online and "duration" not in (params or {}) else ()
+        for wait in (*waits, None):
+            try:
+                return await self._send(b, r, method, params)
+            except ShellyGone:
+                if wait is None:
+                    raise
+            await asyncio.sleep(wait)  # ohne Sperre, damit ein Stopp sofort durchkommt
+            if seq != r.seq or self.rt.get(b["id"]) is not r:
+                return
+
+    async def _send(self, b, r, method, params):
         async with r.lock:
             r.measure = None
             b.pop("shade", None)
