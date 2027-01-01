@@ -162,7 +162,7 @@ class SimWifi:
         return {"lan": False, "radio": True, "wlan": self.home}
 
     async def separate(self):
-        pass
+        return False
 
     async def internet_scan(self):
         await asyncio.sleep(1)

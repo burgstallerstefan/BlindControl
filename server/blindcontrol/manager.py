@@ -1376,8 +1376,9 @@ class Manager:
             net = {"lan": False, "radio": False, "wlan": False}
         if net["wlan"]:
             try:
-                await self.wifi.separate()
+                net["apart"] = await self.wifi.separate()
             except WifiError as e:
+                net["apart"] = "fehler"
                 print(f"Netze trennen: {e}", flush=True)
         try:
             with open(self.store.internet_path, encoding="utf-8") as f:

@@ -136,18 +136,19 @@ class Wifi:
 
     async def separate(self):
         """Hat das Heimnetz denselben Adressbereich wie der Hotspot oder das LAN-Kabel, gingen Antworten ans Handy
-        zum Repeater. Eine eigene Routentabelle fuer die Adresse im Heimnetz haelt beide Netze auseinander."""
+        zum Repeater. Eine eigene Routentabelle fuer die Adresse im Heimnetz haelt beide Netze auseinander.
+        Antwortet fuer die Anzeige, ob das noetig ist, oder None ohne Verbindung."""
         out = await self.nmcli("-t", "-f", "IP4.ADDRESS,IP4.GATEWAY", "device", "show", self.s.internet_iface, timeout=15)
         got = {k.split("[")[0]: v for k, _, v in (line.partition(":") for line in reversed(out.splitlines()))}
         try:
             me = ipaddress.IPv4Interface(got["IP4.ADDRESS"])
         except (KeyError, ValueError):
-            return  # gerade nicht verbunden
+            return None  # gerade nicht verbunden
         gate = got.get("IP4.GATEWAY", "")
         double = any(me.network.overlaps(n) for n in [*self.s.scan_nets, self.s.shelly_net])
         want = (str(me), gate) if double else None
         if want == self.separated:
-            return
+            return double
         routes = [f"{me.network} table={TABLE}"] + ([f"0.0.0.0/0 {gate} table={TABLE}"] if gate not in ("", "--") else [])
         await self.nmcli("connection", "modify", "--temporary", "id", INTERNET_CON,
                          "ipv4.routes", ", ".join(routes) if double else "",
@@ -156,6 +157,7 @@ class Wifi:
         if double:
             await self.shellys_apart(me.network)
         self.separated = want
+        return double
 
     async def shellys_apart(self, home):
         """Den Weg zu den Shellys nur noch fuer die eigene LAN-Adresse (so spricht manager.py sie an). Alles andere,

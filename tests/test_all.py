@@ -982,18 +982,18 @@ async def test_separate_networks():
             calls.append(a)
             return show[0] if "show" in a else ""
     w = W(Settings({}))
-    await w.separate()
+    assert await w.separate() is True
     assert calls[1][-4:] == ("ipv4.routes", "192.168.8.0/24 table=200, 0.0.0.0/0 192.168.8.1 table=200",
                              "ipv4.routing-rules", "priority 90 from 192.168.8.171 table 200")
     assert calls[2] == ("device", "reapply", "funk0")
     await w.separate()
     assert len(calls) == 4                                  # nur nachgesehen
     show[0] = "IP4.ADDRESS[1]:10.0.0.7/24\nIP4.GATEWAY:10.0.0.1\n"
-    await w.separate()
+    assert await w.separate() is False
     assert calls[5][-3:] == ("", "ipv4.routing-rules", "")
     n = len(calls)
     show[0] = ""
-    await w.separate()
+    assert await w.separate() is None
     assert len(calls) == n + 1 and w.separated is None
 
 
@@ -1039,6 +1039,22 @@ async def test_short_dropout_is_retried(world, monkeypatch):
     await run
     await asyncio.sleep(0.5)
     assert d.state == "stopped" and not any(x[0] == "Cover.Open" for x in d.calls)
+
+
+async def test_apart_is_shown(world):
+    """Einstellungen, Internet: ob Arx Heimnetz und Shelly-Netz auseinanderhalten muss."""
+    m, c, dev = world
+    m.wifi.home, answers = True, [True, False, WifiError("geht nicht")]
+
+    async def separate():
+        a = answers.pop(0)
+        if isinstance(a, Exception):
+            raise a
+        return a
+    m.wifi.separate = separate
+    for want in (True, False, "fehler"):
+        await m.refresh_net()
+        assert (await (await c.get("/api/state")).json())["net"]["apart"] == want
 
 
 async def test_repeater_status(world, monkeypatch):

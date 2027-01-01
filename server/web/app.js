@@ -720,11 +720,16 @@ function drawNet(fresh) {
         openKeyboard(i);
       } }, "Verbinden"))))].filter(Boolean));
 }
+/* Heimnetz und Shelly-Netz mit denselben Adressen: Arx muss dann je Befehl den Anschluss waehlen */
+const apartText = a => a === true ? "Aktiv: Dein Heimnetz verwendet dieselben Adressen wie das Netz der Shellys. Arx hält beide auseinander, du musst nichts tun."
+  : a === false ? "Nicht nötig: Heimnetz und Shellys haben verschiedene Adressen."
+  : a ? "Fehlgeschlagen: Dein Heimnetz verwendet dieselben Adressen wie das Netz der Shellys. Arx versucht es alle 30 Sekunden erneut." : "Wird geprüft";
 $("#do-net").onclick = () => {
   const n = S.net, scan = () => netDialog("internet/scan", {});
   if (!n.radio) return dialog("Internet", [el("p", {}, n.lan ? "Der Main-Pi ist per Kabel mit dem Internet verbunden." : "Der Main-Pi hat keinen Internetzugang."),
     el("p", { class: "muted" }, n.lan ? "Mehr ist nicht nötig." : n.funk && n.funk !== "bereit" ? `Das WLAN des Main-Pi geht nicht: ${n.funk}` : "Das WLAN des Main-Pi ist noch nicht bereit. Bitte kurz warten oder ihn neu starten.")], []);
-  dialog("Internet", [el("p", {}, n.wlan ? `Verbunden mit ${n.ssid || "WLAN"}.` : n.ssid ? `${n.ssid} ist gerade nicht erreichbar.` : n.lan ? "Per Kabel verbunden." : "Noch nicht verbunden.")],
+  dialog("Internet", [el("p", {}, n.wlan ? `Verbunden mit ${n.ssid || "WLAN"}.` : n.ssid ? `${n.ssid} ist gerade nicht erreichbar.` : n.lan ? "Per Kabel verbunden." : "Noch nicht verbunden."),
+    n.wlan && el("p", { id: "net-apart" }, el("b", {}, "Netztrennung: "), apartText(n.apart))].filter(Boolean),
     [n.ssid && el("button", { type: "button", class: "danger", onclick: () => { dlg.close(); api("POST", "internet/forget", {}); } }, "Trennen"),
      el("button", { type: "button", class: "primary", onclick: scan }, "WLAN suchen")].filter(Boolean));
 };
@@ -878,7 +883,7 @@ function renderSetup() {
   $("#pass-warn").hidden = S.password_changed;
   $("#place-text").textContent = S.location ? `${S.location.name}, Sonne heute ${S.sun.rise} bis ${S.sun.set}` : "Für Zeitpläne nach Sonnenauf- und -untergang";
   const n = S.net, u = S.update;
-  $("#net-text").textContent = n.lan ? "Verbunden per Kabel" : n.wlan ? `Verbunden mit ${n.ssid || "WLAN"}` : n.ssid ? `${n.ssid} nicht erreichbar` : "Nicht verbunden";
+  $("#net-text").textContent = n.lan ? "Verbunden per Kabel" : n.wlan ? `Verbunden mit ${n.ssid || "WLAN"}${n.apart === true ? ", Netztrennung aktiv" : n.apart ? ", Netztrennung fehlgeschlagen" : ""}` : n.ssid ? `${n.ssid} nicht erreichbar` : "Nicht verbunden";
   $("#do-update").hidden = S.auto_update; $("#do-update").disabled = !!(u.searching || u.running);
   $("#now-text").textContent = u.running ? `Version ${u.running} wird eingespielt` : u.searching ? "Sucht nach einer neuen Version, bis zu 5 Minuten" : u.checked && u.check ? `Zuletzt: ${u.check}` : "Sucht einmal nach einer neuen Version und spielt sie ein";
   $("#do-auto").setAttribute("aria-checked", String(S.auto_update));

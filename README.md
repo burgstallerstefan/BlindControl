@@ -122,6 +122,8 @@ sudo image/build.sh         # baut den Installer nach out/, mit BACKUP=/pfad/bac
 image/paket.sh 2.0.99       # baut nur das Update-Paket
 ```
 
+`tests/emulator/start.sh NAME 192.168.8` stellt in Docker beide Pis, Heimrouter, NAS, Handy und vier Shellys nach, hier mit einem Heimnetz im selben Adressbereich wie der Hotspot. `test.sh NAME 192.168.8` fährt dann Rollläden und zieht dabei WLAN und Kabel ab, `start.sh NAME` ohne Netz räumt auf. Funk und echte Pi-Hardware sind nicht dabei.
+
 `server/` Steuerung und Oberfläche, `image/` Images. Die erste Version liegt in der Git-Historie (`df86626`).
 
 Home Assistant kann dieselben Shellys zusätzlich über seine eingebaute Shelly-Integration steuern.
