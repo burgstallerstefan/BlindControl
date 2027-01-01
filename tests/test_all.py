@@ -79,6 +79,22 @@ async def test_switch_profile_is_converted(world):
     assert d.outputs == [False, False] and "convert" not in b
 
 
+async def test_switched_back_outside_is_converted_again(world):
+    """Jemand stellt einen angelegten Shelly in der Shelly-App auf Schalter: gleich bemerkt, gemeldet und zurueckgestellt."""
+    m, c, dev = world
+    d = dev["127.0.8.2"]
+    b = m.add("A", d.ip, 10, 10)
+    r = m.rt[b["id"]]
+    await until(lambda: r.online and r.profile == "cover" and not b["sync"])
+    seen, real = [], m.notify
+    m.notify = lambda: (seen.append((r.online, r.profile, r.error)), real())
+    d.calls.clear()
+    d.profile = "switch"
+    await until(lambda: d.profile == "cover" and r.profile == "cover" and "convert" not in b)
+    assert (True, "switch", "") in seen and not any(x[2] for x in seen)    # so zeigt es die App, ohne Fehlermeldung
+    assert d.outputs == [False, False] and not {"Cover.Open", "Cover.Close"} & {x[0] for x in d.calls}
+
+
 async def test_found_device_is_left_alone_until_used(world):
     m, c, dev = world
     d = dev["127.0.8.6"]
@@ -183,6 +199,48 @@ async def test_onboard_new(world):
     assert m.job["blind"] == b["id"]
     j = await job(m, c, "setup/onboard", {"ssid": "ShellyWeg"})
     assert "nicht gefunden" in j["error"] and len(m.store.blinds) == 1
+
+
+async def test_onboard_known_after_reset(world):
+    """Angelegter Shelly wurde zurueckgesetzt: neu einrichten bringt ihn unter seinem alten Eintrag zurueck, im Rollladen-Modus."""
+    m, c, dev = world
+    b = m.add("Mein Fenster", "127.0.8.30", 20, 18, "485519A19938")
+    ssid = (await job(m, c, "setup/wifi-scan"))["results"][0]["ssid"]
+    j = await job(m, c, "setup/onboard", {"ssid": ssid, "name": ""})
+    assert not j["error"] and "Mein Fenster" in j["text"], j
+    assert [(x["id"], x["name"], x["ip"], x["up"], x["down"]) for x in m.store.blinds] == [(b["id"], "Mein Fenster", "127.0.8.30", 20, 18)]
+    d = m.wifi.running[-1]
+    assert d.ip == "127.0.8.30" and d.profile == "cover" and d.cfg["maxtime_open"] == 22 and d.cfg["in_mode"] == "dual" and "convert" not in b
+
+
+@pytest.mark.parametrize("path, body", [("open", {}), ("close", {}), ("position", {"pos": 50}), ("stop", {})])
+async def test_never_driven_as_switch(world, path, body):
+    """Steht er seit eben auf Schalter, obwohl die App noch Rollladen glaubt: erst umstellen, beide Ausgaenge aus, dann fahren."""
+    m, c, dev = world
+    d = dev["127.0.8.2"]
+    b = m.add("A", d.ip, 10, 10)
+    r = m.rt[b["id"]]
+    await until(lambda: r.online and r.profile == "cover" and not b["sync"])
+    async with r.lock:          # keine Abfrage dazwischen
+        r.pos, r.profile, d.profile, d.outputs[0] = 100.0, "cover", "switch", True
+        d.calls.clear()
+        post = asyncio.create_task(c.post(f"/api/blinds/{b['id']}/{path}", json=body))
+        await asyncio.sleep(.2)
+    assert (await post).status == 200
+    names = [x[0] for x in d.calls]
+    assert d.profile == "cover" and d.outputs == [False, False] and [x for x in d.calls if x[0] == "Switch.Set" and x[1]["on"]] == []
+    moves = [i for i, n in enumerate(names) if n in ("Cover.Open", "Cover.Close", "Cover.GoToPosition")]
+    assert bool(moves) == (path != "stop") and all(i > names.index("Shelly.SetProfile") for i in moves)
+
+
+async def test_not_driven_when_conversion_fails(world):
+    """Laesst er sich nicht umstellen, wird nicht gefahren."""
+    m, c, dev = world
+    d, real = dev["127.0.8.6"], dev["127.0.8.6"].rpc
+    d.rpc = lambda method, p: (_ for _ in ()).throw(ValueError("geht nicht")) if method == "Shelly.SetProfile" else real(method, p)
+    b = m.add("A", d.ip, 10, 10)
+    assert (await c.post(f"/api/blinds/{b['id']}/open", json={})).status != 200
+    assert d.profile == "switch" and d.outputs == [False, False] and not [x for x in d.calls if x[0] in ("Cover.Open", "Cover.Close") or x[0] == "Switch.Set" and x[1]["on"]]
 
 
 async def test_change_password(world, monkeypatch):
@@ -2166,6 +2224,26 @@ async def test_home_move(world):
     assert all({x[0] for x in o.calls} == {"Shelly.GetDeviceInfo"} for o in others)  # die Lueftung bleibt unberuehrt
     await until(lambda: m.rt[b["id"]].online)
     assert (await c.post(f"/api/blinds/{b['id']}/open", json={})).status == 200
+
+
+async def test_home_move_known(world):
+    """Schon angelegt, haengt aber wieder im Heimnetz: kommt unter der alten Adresse zurueck, der Eintrag bleibt."""
+    m, c, dev = world
+    m.store.save_internet("Zuhause", "richtig1")
+    r = (await home_found(m, c))["Kabinett"]
+    d = next(x for x in m.wifi.at_home if x.name == "Kabinett")
+    b = m.add("Mein Fenster", "127.0.8.30", 20, 18, r["mac"])
+    await job(m, c, "setup/home-move", {"ip": r["ip"], "mac": r["mac"], "name": ""})
+    assert not m.job["error"] and "Mein Fenster" in m.job["text"], m.job
+    assert [(x["id"], x["name"], x["ip"], x["up"], x["down"]) for x in m.store.blinds] == [(b["id"], "Mein Fenster", "127.0.8.30", 20, 18)]
+    assert d.ip == "127.0.8.30" and d.profile == "cover" and d.sta1 == {"enable": False}
+    await until(lambda: m.rt[b["id"]].online and not b["sync"] and d.cfg["maxtime_open"] == 22)
+    # seine Adresse ist inzwischen vergeben: nichts anfassen
+    r = (await home_found(m, c))["Stiege"]
+    s = next(x for x in m.wifi.at_home if x.name == "Stiege")
+    m.add("Zweites", "127.0.8.2", 20, 18, r["mac"])
+    await job(m, c, "setup/home-move", {"ip": r["ip"], "mac": r["mac"], "name": ""})
+    assert "antwortet schon ein Gerät" in m.job["error"] and s.ip == s.home and {x[0] for x in s.calls} == {"Shelly.GetDeviceInfo"}
 
 
 async def test_home_move_falls_back(world):

@@ -425,7 +425,7 @@ function status(b) {
   if (b.online === false) return b.error && b.error !== "Shelly nicht erreichbar" ? b.error : "Nicht erreichbar";
   if (b.online == null) return "Verbinde …";
   if (b.error) return b.error;
-  if (b.profile !== "cover") return "Wird umgestellt …";
+  if (b.profile !== "cover") return "Im Schaltermodus, wird umgestellt …";
   if (b.state === "opening") return "Fährt hoch";
   if (b.state === "closing") return "Fährt runter";
   if (b.state === "calibrating") return "Misst sich ein";
@@ -446,7 +446,7 @@ function render() {
     if (!c) { c = makeCard(b); cards.set(b.id, c); $("#cards").append(c.root); }
     c.name.textContent = b.name; c.dir.textContent = dirOf(b); c.st.textContent = status(b);
     c.root.classList.toggle("moving", ["opening", "closing", "calibrating"].includes(b.state));
-    c.root.classList.toggle("bad", b.online === false || !!b.error);
+    c.root.classList.toggle("bad", b.online === false || !!b.error || b.profile === "switch");
     c.root.classList.toggle("gone", b.online === false);
     c.root.classList.toggle("unknown", b.pos == null);
     if (!c.drag) paint(c, b.pos);
@@ -902,7 +902,7 @@ function renderSetup() {
       } }, "Einrichten")));
     const mine = adopted(r);
     return el("div", { class: "row" }, el("div", { class: "t" }, el("b", {}, mine ? label(mine) : r.name || r.model || "Shelly"), el("span", {}, `${r.ip}, ${r.mac}`)),
-      el("div", { class: "acts" }, mine ? el("button", { disabled: true }, "Angelegt") :
+      el("div", { class: "acts" }, mine && r.home ? el("button", { class: "primary", onclick: () => api("POST", "setup/home-move", { ip: r.ip, mac: r.mac, name: "" }) }, "Zurückholen") : mine ? el("button", { disabled: true }, "Angelegt") :
         el("button", { class: "primary", onclick: () => r.home ? confirmBox("Steuert er einen Rollladen?", `„${r.name || r.model || "Shelly"}“ (${r.ip}) wird auf Rollladen umgestellt und wechselt vom Heimnetz zum Hotspot. Steuert er etwas anderes, zum Beispiel eine Lüftung, bitte abbrechen.`, "Ja, übernehmen", async () => { if (await api("POST", "setup/home-move", { ip: r.ip, mac: r.mac, name: r.name || "" })) awaiting = true; }) : r.profile === "cover" ? adopt(r) : confirmBox("Steuert er einen Rollladen?", `„${r.name || r.model || "Shelly"}“ (${r.ip}) wird jetzt auf Rollladen umgestellt. Erst danach kannst du ihn fahren. Steuert er etwas anderes, zum Beispiel eine Lüftung, bitte abbrechen.`, "Ja, umstellen", () => adopt(r)) }, "Anlegen")));
   })); }
   if (changed("manage", S.blinds.map(b => [b.id, b.name, b.ip, b.up, b.down, b.facing, b.sun, b.calibrated, b.online, b.profile, b.error]))) $("#manage").replaceChildren(...(S.blinds.length ? S.blinds.map(b =>

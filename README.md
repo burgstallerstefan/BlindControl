@@ -34,12 +34,16 @@ Am Touchscreen oder im Browser unter `http://192.168.10.2` (im Heimnetz auch `ht
 
 - *Neuer Shelly* findet Geräte im Auslieferungszustand und bindet sie in den Hotspot ein. Der Hotspot ist dabei kurz aus.
 - *Shelly ist schon im Netz* sucht alle Geräte am Hotspot.
-- *Im Heimnetz suchen* findet Shellys, die schon im eigenen WLAN hängen. Der Main-Pi sucht über den Router, ändert dabei nichts und holt nur die ausgewählten zum Hotspot. Vorher stellt er sie auf Rollladen um.
+- *Im Heimnetz suchen* findet Shellys, die schon im eigenen WLAN hängen. Der Main-Pi sucht über den Router, ändert dabei nichts und holt nur die ausgewählten zum Hotspot. Vorher stellt er sie auf Rollladen um. Hängt ein schon angelegter Shelly wieder dort, bringt ihn *Zurückholen* unter seiner alten Adresse zurück, Name, Fahrzeiten und Zeitpläne bleiben.
 - *Alle anlegen* übernimmt mehrere gefundene auf einmal.
 
 Danach geht es immer gleich weiter: **Kurz runter** tippen und schauen, welcher Rollladen sich bewegt, **Namen eingeben**, **Zeiten messen**. Beim Messen fährt der Rollladen einmal ganz hoch, runter und wieder hoch, und du tippst jeweils genau dann, wenn er am Anschlag steht.
 
 **Rollladen-Modus:** Sobald ein Shelly angelegt ist, und noch einmal vor jeder Bedienung, prüft BlindControl den Modus und stellt ihn bei Bedarf selbst um (der Shelly startet dabei neu). Erst in diesem Modus verriegelt das Gerät beide Richtungen und stoppt auch ohne Main-Pi. Geräte, die nur gefunden, aber nicht angelegt sind, bleiben unverändert. Antwortet unter der Adresse ein anderer Shelly, wird er weder umgestellt noch gefahren.
+
+Vor jeder Fahrt muss der Shelly den Rollladen-Modus frisch bestätigen, sonst wird nicht gefahren. Stellt ihn jemand auf Schalter, wird er grau, *Im Schaltermodus, wird umgestellt*, und BlindControl stellt ihn ohne Fahrt zurück. Nach einem Werksreset ist er nicht erreichbar: über *Neuer Shelly* wieder einrichten, der alte Eintrag bleibt.
+
+**Nur die Verdrahtung schützt ganz:** Bis zum Anlegen und nach einem Werksreset steht der Shelly auf Schalter und reagiert ohne BlindControl auf die Wandtaster. Auch ein Fehler im Gerät selbst lässt sich nicht per Software abfangen. Deshalb gegenseitig verriegelte Taster verwenden, für vollen Schutz ein Verriegelungs- oder Trennrelais vor dem Motor, und die Taster erst nach dem Anlegen benutzen.
 
 „Alle“ und Zeitpläne starten die Motoren im Abstand von 0,4 Sekunden, damit nicht alle Anlaufströme zusammenfallen. Stopp wirkt sofort auf alle.
 

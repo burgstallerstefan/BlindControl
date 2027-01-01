@@ -239,7 +239,7 @@ class Manager:
 
     async def _poll(self, b, r):
         sh = self.shelly(b["ip"])
-        if not r.online or r.profile != "cover":
+        if not r.online or r.profile != "cover" or b.get("convert"):  # auch eine unterbrochene Umstellung zu Ende bringen
             d = await sh.info()
             if b["mac"] and d["mac"] != b["mac"]:
                 raise ShellyError("Unter dieser IP antwortet ein anderer Shelly")
@@ -250,9 +250,12 @@ class Manager:
             await self._ensure_cover(b, r)
         try:
             st = await sh.rpc("Cover.GetStatus", {"id": 0})
-        except ShellyError:
+        except ShellyGone:
             r.profile = None  # Profil beim naechsten Mal neu pruefen
             raise
+        except ShellyError:  # antwortet, kennt aber keinen Rollladen mehr: jemand hat ihn auf Schalter gestellt
+            await self._ensure_cover(b, r, fresh=True)
+            st = await sh.rpc("Cover.GetStatus", {"id": 0})
         r.online, r.error = True, ""
         self._apply(b, r, st)
         if r.measure and r.state not in MOVING and not r.measure[2]:
@@ -263,9 +266,9 @@ class Manager:
             b["sync"] = False
             self.store.save()
 
-    async def _ensure_cover(self, b, r):
+    async def _ensure_cover(self, b, r, fresh=False):
         """Vor jeder Bedienung: Nur im Rollladen-Modus verriegelt der Shelly beide Richtungen."""
-        if r.profile == "cover" and not b.get("convert"):
+        if r.profile == "cover" and not b.get("convert") and not fresh:
             return
         sh = self.shelly(b["ip"])
         d = await sh.info()
@@ -324,7 +327,7 @@ class Manager:
         waits = RETRY if r.online and "duration" not in (params or {}) else ()
         for wait in (*waits, None):
             try:
-                return await self._send(b, r, method, params)
+                return await self._send(b, r, seq, method, params)
             except ShellyGone:
                 if wait is None:
                     raise
@@ -332,13 +335,24 @@ class Manager:
             if seq != r.seq or self.rt.get(b["id"]) is not r:
                 return
 
-    async def _send(self, b, r, method, params):
+    async def _send(self, b, r, seq, method, params):
         async with r.lock:
             r.measure = None
             b.pop("shade", None)
-            await self._ensure_cover(b, r)
             sh = self.shelly(b["ip"])
-            await sh.rpc(method, {"id": 0} | (params or {}))
+            if method == "Cover.Stop":  # sofort, ohne vorher zu fragen
+                try:
+                    await sh.rpc(method, {"id": 0})
+                except ShellyGone:
+                    raise
+                except ShellyError:  # kein Rollladen-Modus: Umstellen schaltet zuerst beide Ausgaenge ab
+                    await self._ensure_cover(b, r, fresh=True)
+            else:
+                # Nie auf den zuletzt gemeldeten Modus verlassen: Der Shelly koennte gerade zurueckgesetzt worden sein
+                await self._ensure_cover(b, r, fresh=True)
+                if seq != r.seq:  # waehrend des Umstellens kam ein neuerer Befehl, etwa Stopp
+                    return
+                await sh.rpc(method, {"id": 0} | (params or {}))
             try:
                 self._apply(b, r, await sh.rpc("Cover.GetStatus", {"id": 0}))
                 secs = (params or {}).get("duration")
@@ -364,8 +378,11 @@ class Manager:
         b = self.get(bid)
         r = self.rt[bid]
         r.seq += 1
+        seq = r.seq
         async with r.lock:
-            await self._ensure_cover(b, r)
+            await self._ensure_cover(b, r, fresh=True)
+            if seq != r.seq:
+                raise ValueError("Durch einen neueren Befehl abgebrochen")
             if r.calibrated:
                 raise ValueError("Dieser Rollladen ist bereits eingemessen")
             sh = self.shelly(b["ip"])
@@ -833,20 +850,29 @@ class Manager:
             return None
 
     async def job_home_move(self, ip, mac, name, others=()):
-        """Holt einen Shelly aus dem Heimnetz an den Hotspot. Umgestellt wird zuerst, solange er noch sicher erreichbar ist."""
+        """Holt einen Shelly aus dem Heimnetz an den Hotspot. Umgestellt wird zuerst, solange er noch sicher erreichbar ist.
+
+        Ein schon angelegter kommt unter seiner bisherigen Adresse zurueck, sein Eintrag bleibt, wie er ist.
+        """
         self.job["results"] = others = list(others)
         me = self.home_address()
         if ipaddress.ip_address(ip) not in ipaddress.ip_network(me + "/24", strict=False):
             raise ValueError(f"{ip} liegt nicht im Heimnetz")
         if not self.s.hotspot_password:
             raise ValueError("Das Hotspot-Passwort ist nicht bekannt")
-        if any(b["mac"] == mac for b in self.store.blinds):
-            raise ValueError("Dieser Shelly ist schon angelegt")
+        mine = next((b for b in self.store.blinds if b["mac"] == mac), None)
         self.say("Prüfe den Repeater …")
         await self.need_repeater()
         if self.no_radio():
             raise RepeaterGone("Nichts geändert." + self.no_radio())
-        new_ip = await self._free_ip()
+        new_ip = mine["ip"] if mine else await self._free_ip()
+        if mine:
+            try:
+                await self.shelly(new_ip).info(timeout=2.5)
+            except ShellyError:
+                pass
+            else:
+                raise ValueError(f"Unter {new_ip}, der Adresse von „{label(mine)}“, antwortet schon ein Gerät")
         async with self.home_session(me) as session:
             old = Shelly(session, ip)
             if (await old.info())["mac"] != mac:
@@ -870,9 +896,14 @@ class Manager:
             await sh.change_wifi(sta, {"enable": False})
             await asyncio.sleep(2)
             await sh.wait_ready(60, profile="cover")
-        self.job["blind"] = self.add(name, new_ip, None, None, mac)["id"]
+        if mine:
+            mine["sync"] = bool(mine["up"] and mine["down"])  # die naechste Abfrage uebertraegt die Fahrzeiten
+            self.store.save()
+            self.notify()
+        else:
+            self.job["blind"] = self.add(name, new_ip, None, None, mac)["id"]
         self.job["results"] = [o for o in others if o.get("mac") != mac]
-        self.say("Fertig eingerichtet")
+        self.say(f"„{label(mine)}“ ist wieder am Hotspot" if mine else "Fertig eingerichtet")
 
     async def _back_home(self, old, mac, back):
         text = f"Der Shelly erreicht {self.s.hotspot_ssid} nicht, vermutlich ist der Repeater zu weit weg."
@@ -945,12 +976,16 @@ class Manager:
             raise ValueError("Das Hotspot-Passwort ist nicht bekannt")
         self.say("Suche freie Adresse …")
         ip = await self._free_ip()
-        found = {}
+        found, mine = {}, None
 
         async def configure(ap_ip):
+            nonlocal ip, mine
             sh = self.shelly(ap_ip)
             self.say("Verbunden, übertrage WLAN-Daten …")
             found.update(await sh.wait_ready(20))
+            # Schon angelegt und zurueckgesetzt: kommt unter seiner alten Adresse zurueck, der Eintrag bleibt
+            mine = next((b for b in self.store.blinds if b["mac"] == found["mac"]), None)
+            ip = mine["ip"] if mine else ip
             await sh.rpc("WiFi.SetConfig", {"config": {"sta": {
                 "ssid": self.s.hotspot_ssid, "pass": self.s.hotspot_password, "enable": True,
                 "ipv4mode": "static", "ip": ip, "netmask": "255.255.255.0",
@@ -964,10 +999,17 @@ class Manager:
         if found.get("mac") and d["mac"] != found["mac"]:
             raise ShellyError("Unter der neuen Adresse antwortet ein anderer Shelly")
         self.say("Stelle auf Rollladen-Modus um …")
-        await sh.make_cover(clean_time(up), clean_time(down), setup=True)
-        self.job["blind"] = self.add(name, ip, up, down, d["mac"])["id"]
+        if mine:
+            r = self.rt[mine["id"]]
+            async with r.lock:
+                mine["convert"] = True
+                await self._ensure_cover(mine, r)
+            self.notify()
+        else:
+            await sh.make_cover(clean_time(up), clean_time(down), setup=True)
+            self.job["blind"] = self.add(name, ip, up, down, d["mac"])["id"]
         self.job["results"] = [o for o in others if o["ssid"] != ssid]
-        self.say("Fertig eingerichtet")
+        self.say(f"„{label(mine)}“ ist wieder eingerichtet" if mine else "Fertig eingerichtet")
 
     async def job_password(self, new):
         """Erst alle Shellys, dann der Hotspot. Kommt einer nicht wieder, geht alles zurueck."""
@@ -1052,8 +1094,13 @@ class Manager:
         b = self.get(bid)
         sh = self.shelly(b["ip"])
         self.say(f"„{label(b)}“ fährt zum Einmessen auf und zu …")
-        async with self.rt[bid].lock:
-            await self._ensure_cover(b, self.rt[bid])
+        r = self.rt[bid]
+        r.seq += 1
+        seq = r.seq
+        async with r.lock:
+            await self._ensure_cover(b, r, fresh=True)
+            if seq != r.seq:
+                raise ShellyError("Durch einen neueren Befehl abgebrochen")
             await sh.rpc("Cover.Calibrate", {"id": 0})
         end = time.monotonic() + 400
         await asyncio.sleep(3)
