@@ -1,0 +1,10 @@
+[Unit]
+Description=Labor: simuliertes WLAN-Geraet
+DefaultDependencies=no
+After=systemd-udevd.service
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/python3 -u /run/arx-labor/agent.py
+Restart=always
+RestartSec=2

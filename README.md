@@ -128,6 +128,8 @@ image/paket.sh 2.0.99       # baut nur das Update-Paket
 
 `tests/emulator/start.sh NAME 192.168.8` stellt in Docker beide Pis, Heimrouter, NAS, Handy und vier Shellys nach, hier mit einem Heimnetz im selben Adressbereich wie der Hotspot. `test.sh NAME 192.168.8` fährt dann Rollläden und zieht dabei WLAN und Kabel ab, `start.sh NAME` ohne Netz räumt auf. Funk und echte Pi-Hardware sind nicht dabei.
 
+`tests/labor/labor.ps1 -Installer arx-installer.img.xz` stellt beide Raspberry Pi vollständig nach: Sie starten vom virtuellen USB-Stick, installieren auf eine virtuelle SD-Karte und haben Touchscreen, LAN-Kabel und simuliertes WLAN. Dazu kommen Heimrouter, NAS, Handy und Shelly Plus 2PM mit Motor, bedient unter http://127.0.0.1:8100. Nach der Installation auf beiden Pis friert `labor.ps1 -Stories -Vorbereiten` den Ausgangsstand ein und fährt alle User Stories aus `stories.py` mit dem Code aus dem Ordner, später genügt `-Stories`, geänderter Code wird erkannt und neu eingefroren. Nachgestellt ist die Schnittstelle der Shellys, nicht ihre Firmware, und die Pis sind keine echte Pi-Hardware.
+
 `server/` Steuerung und Oberfläche, `image/` Images. Die erste Version liegt in der Git-Historie (`df86626`).
 
 Home Assistant kann dieselben Shellys zusätzlich über seine eingebaute Shelly-Integration steuern.

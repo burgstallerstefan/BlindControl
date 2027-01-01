@@ -1,0 +1,10 @@
+[Unit]
+Description=Labor: Code aus dem Projektordner statt des installierten
+DefaultDependencies=no
+After=local-fs.target
+Before=bc-funk.service blindcontrol.service bc-repeater.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'mount --bind /run/arx-labor/code "$(readlink -f /opt/blindcontrol/aktuell)"'

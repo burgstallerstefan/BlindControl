@@ -1,0 +1,8 @@
+[Unit]
+Description=Labor: Wartungskonsole
+DefaultDependencies=no
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/bin/sh -c 'modprobe virtio_console; while [ ! -c /dev/hvc0 ]; do sleep 1; done; stty -F /dev/hvc0 -echo; exec /bin/bash --noprofile --norc </dev/hvc0 >/dev/hvc0 2>&1'
+Restart=always

@@ -1,0 +1,56 @@
+<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Arx-Labor</title>
+<style>
+:root{color-scheme:dark;--bg:#0f1720;--c:#1b2630;--l:#2c3a47;--t:#e8eef3;--m:#9fb0be;--a:#8ec5f5;--bad:#f2a0a0}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--t);font:15px/1.45 system-ui,sans-serif;padding:16px}
+h1{font-size:20px;margin:0 0 12px}h2{font-size:16px;margin:0}section{background:var(--c);border-radius:14px;padding:14px;margin-bottom:14px}
+button{font:inherit;color:var(--t);background:var(--l);border:0;border-radius:10px;min-height:40px;padding:0 14px;cursor:pointer}button.on{background:var(--a);color:#0f1720}button:focus-visible{outline:2px solid var(--a);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.m{color:var(--m)}.pis{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))}.pis section{margin:0}
+.screen{aspect-ratio:5/3;background:#000;border-radius:8px;overflow:hidden;margin:10px 0;position:relative}.screen>div{position:absolute;inset:0}
+.sh{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));margin-top:12px}.s{background:var(--bg);border-radius:12px;padding:12px}.s.off{opacity:.55}
+.w{height:90px;border-radius:6px;background:linear-gradient(#7db8e8,#cfe6f5);overflow:hidden;margin:8px 0}.w i{display:block;height:100%;background:repeating-linear-gradient(#55636f 0 7px,#465460 7px 9px);transition:transform .5s linear}
+.s .row button{padding:0 10px;flex:1}.s small{display:block;min-height:2.9em}.bad{color:var(--bad)}a{color:var(--a)}
+.watch .ctl,.watch button{display:none}.watch .screen{pointer-events:none}.watch .s small{min-height:0}
+</style>
+<h1>Arx-Labor<span id="only"></span></h1>
+<div class="pis" id="pis"></div>
+<section style="margin-top:14px"><h2>Netzwerk</h2><p class="m" id="home"></p><div class="row" id="net"></div></section>
+<section><h2>Shellys</h2><p class="m ctl">Aufbau wählen. Die bisherigen Shellys werden dabei ersetzt.</p><div class="row" id="places"></div><div class="sh" id="shellys"></div></section>
+<section class="ctl"><h2>Stand</h2><p class="m">Merkt sich beide SD-Karten, damit du nicht jedes Mal neu installieren musst. Beide Pis gehen dabei aus.</p><div class="row" id="save"></div></section>
+<script type="module">
+import RFB from "/novnc/core/rfb.js";
+const $ = s => document.querySelector(s), el = (t, p = {}, ...c) => { const e = Object.assign(document.createElement(t), p); e.append(...c); return e; };
+const watch = new URLSearchParams(location.search).has("zuschauen");      // nur ansehen, nichts bedienen
+if (watch) { document.body.classList.add("watch"); $("#only").textContent = ", nur zuschauen"; }
+const act = async d => { if (watch) return; const r = await fetch("/do", { method: "POST", body: JSON.stringify(d) }), j = await r.json(); if (j.error) alert(j.error); else draw(j); };
+const b = (text, d, on = false) => el("button", { textContent: text, className: on ? "on" : "", onclick: () => act(d) });
+const pis = {}, cards = {};
+function screen(p) {
+  const c = pis[p.name];
+  if (p.secs > 1 && !c.rfb) { c.rfb = new RFB(c.scr.firstChild, `ws://${location.host}/vnc/${p.name}`); c.rfb.scaleViewport = true; c.rfb.viewOnly = watch; c.rfb.addEventListener("disconnect", () => { c.rfb = null; c.scr.replaceChildren(el("div")); }); }
+}
+const put = (box, kids) => { const k = kids.map(x => x.textContent + x.className).join("|"); if (box.dataset.k !== k) { box.dataset.k = k; box.replaceChildren(...kids); } };
+function draw(s) {
+  for (const p of s.pis) {
+    if (!pis[p.name]) { const c = pis[p.name] = { note: el("span", { className: "m" }), scr: el("div", { className: "screen" }, el("div")), row: el("div", { className: "row" }) }; $("#pis").append(el("section", {}, el("div", { className: "row" }, el("h2", { textContent: p.title }), c.note), c.scr, c.row)); }
+    const c = pis[p.name]; c.note.textContent = p.note + (p.from ? ` von ${p.from}, ${p.secs} s` : "");
+    put(c.row, [b(p.on ? "Strom aus" : "Strom ein", { do: "power", pi: p.name, on: !p.on }, p.on), b(p.stick ? "USB-Stick abziehen" : "USB-Stick einstecken", { do: "stick", pi: p.name, on: !p.stick }, p.stick),
+      el("button", { textContent: "Karte leeren", onclick: () => confirm("SD-Karte dieses Pi leeren?") && act({ do: "wipe", pi: p.name }) })]);
+    screen(p);
+  }
+  $("#home").replaceChildren(`WLAN „${s.home.ssid}“, Passwort ${s.home.pass}. Router ${s.home.net}.1, NAS ${s.home.net}.160. Router ${s.home.on ? "an" : "aus"}, LAN-Kabel ${s.cable ? "steckt" : "abgezogen"}. `, s.home.main && !watch ? el("a", { href: `http://${location.hostname}:8090`, target: "_blank", textContent: `App am Handy öffnen (${s.home.main})` }) : s.home.main ? `Main-Pi im Heimnetz: ${s.home.main}` : "Der Main-Pi ist noch nicht im Heimnetz.");
+  put($("#net"), [...[["192.168.1", "anderer Bereich"], ["192.168.8", "wie Shellys"], ["192.168.10", "wie Kabel"]].map(([n, t]) => b(`${n}.x (${t})`, { do: "net", net: n }, s.home.net === n)),
+    b(s.home.on ? "Router ausschalten" : "Router einschalten", { do: "router", on: !s.home.on }), b(s.cable ? "LAN-Kabel abziehen" : "LAN-Kabel anstecken", { do: "cable", on: !s.cable })]);
+  put($("#places"), [["3 neue", { new: 3 }], ["3 im Heimnetz", { home: 3 }], ["3 am Repeater", { arx: 3 }], ["Gemischt", { new: 2, home: 2, arx: 2 }], ["6 neue", { new: 6 }]].map(([t, places]) => b(t, { do: "shellys", places })));
+  const ids = new Set(s.shellys.map(x => x.mac)); for (const k in cards) if (!ids.has(k)) { cards[k].root.remove(); delete cards[k]; }
+  for (const x of s.shellys) {
+    let c = cards[x.mac]; if (!c) { c = cards[x.mac] = { i: el("i"), t: el("small", { className: "m" }), r: el("div", { className: "row" }), r2: el("div", { className: "row", style: "margin-top:8px" }) }; c.root = el("div", {}, el("b", { textContent: x.name }), c.t, el("div", { className: "w" }, c.i), c.r, c.r2); $("#shellys").append(c.root); }
+    c.root.className = "s" + (x.power ? "" : " off"); c.i.style.transform = `translateY(${-x.window}%)`;
+    c.t.textContent = !x.power ? "Kein Strom" : [x.wlan ? `${x.wlan}, ${x.ip}` : x.ap ? "Eigener Hotspot" : x.why || "Sucht WLAN", x.profile === "switch" ? "Schaltermodus" : { opening: "fährt hoch", closing: "fährt runter" }[x.state] || `${x.window} % offen`].join(" · ");
+    put(c.r, [b("▲", { do: "press", n: x.n, key: "Open" }), b("▼", { do: "press", n: x.n, key: "Close" })]);
+    put(c.r2, [b(x.power ? "Strom weg" : "Strom da", { do: "shelly-power", n: x.n, on: !x.power }, !x.power), b("Motor klemmt", { do: "jam", n: x.n, on: !x.jam }, x.jam)]);
+  }
+  put($("#save"), [b(s.own_code ? "Code: aus dem Ordner" : "Code: wie installiert", { do: "code", on: !s.own_code }, s.own_code), b("Stand merken", { do: "save" }), ...(s.saved ? [b("Gemerkten Stand laden", { do: "load" })] : []), el("span", { className: "m", textContent: s.busy })]);
+}
+const loop = async () => { try { draw(await (await fetch("/state")).json()); } catch { } setTimeout(loop, 700); };
+loop();
+</script></html>

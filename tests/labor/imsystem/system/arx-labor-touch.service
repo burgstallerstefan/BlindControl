@@ -1,0 +1,9 @@
+[Unit]
+Description=Labor: Anfragen wie am Touchscreen
+DefaultDependencies=no
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/python3 -u /run/arx-labor/touch.py
+Restart=always
+RestartSec=2
