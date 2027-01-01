@@ -112,7 +112,7 @@ class Shelly(SimShelly):
         Shelly.nr += 1
         n = self.n = Shelly.nr
         super().__init__("0.0.0.0", f"A0A3B3C4D5{n:02X}", "cover" if place == "arx" else "switch", up, down, name=name)
-        self.router, self.place, self.power, self.jam, self.window = home, place, True, False, 100.0
+        self.router, self.place, self.power = home, place, True
         self.ns, self.server, self.dhcp, self.apply_task = f"s{n}", None, None, None
         hw, hw2 = mac("a0a3b3c4d5%02x" % n), mac("a2a3b3c4d5%02x" % n)
         sh(f"ip netns add {self.ns}; ip -n {self.ns} link set lo up")
@@ -204,14 +204,6 @@ class Shelly(SimShelly):
             self.apply_task = asyncio.create_task(apply())
         return out
 
-    def tick(self):
-        was = self.real
-        super().tick()
-        if not self.jam:
-            self.window = min(100.0, max(0.0, self.window + self.real - was))
-            if self.real in (0.0, 100.0) and not self.calibrated:
-                self.window = self.real if abs(self.window - self.real) < 1 else self.window
-
     def press(self, what):
         """Wandtaster"""
         if self.power and self.profile == "cover":
@@ -222,7 +214,7 @@ class Shelly(SimShelly):
 
     def view(self):
         self.tick()
-        return {"n": self.n, "name": self.name, "mac": self.mac, "power": self.power, "jam": self.jam, "window": round(self.window), "state": self.state,
+        return {"n": self.n, "name": self.name, "mac": self.mac, "power": self.power, "jam": self.stuck, "window": round(self.real), "state": self.state,
                 "ip": self.ip, "wlan": self.station.ssid if self.station.up else "", "why": self.station.why, "ap": bool(self.ap.task), "profile": self.profile,
                 "last": next((m for m, _ in reversed(self.calls) if ".Get" not in m), "")}
 
@@ -523,7 +515,7 @@ class Lab:
             s.switch(d["on"])
         elif what == "jam":
             s.tick()
-            s.jam = d["on"]
+            s.stuck = d["on"]
         elif what == "press" and d["key"] in ("Open", "Close"):
             s.press(d["key"])
         elif what == "code":

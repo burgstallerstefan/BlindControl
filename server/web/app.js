@@ -335,6 +335,7 @@ function renderPis() {
 function alarms() {
   const list = [];
   if (S.repeater === false) list.push(["Repeater", "Nicht verbunden. Ist er eingeschaltet, und steckt das LAN-Kabel? Die Wandtaster gehen weiter.", "repeater"]);
+  for (const b of S.blinds.filter(b => b.jam && b.online !== false && !b.error)) list.push([label(b), "Motor klemmt. Der Shelly hat ihn angehalten. Bitte nachsehen, ob etwas im Weg ist, und dann neu fahren.", "klemmt:" + b.id]);
   for (const b of S.blinds.filter(b => b.online === false || b.error)) list.push([label(b), b.online === false ? `${status(b)}. Hat der Shelly Strom? (${b.ip})` : b.error, (b.online === false ? "offline:" : "fehler:") + b.id]);
   if (S.net.ssid && !S.net.wlan && !S.net.lan) list.push(["Internet", `${S.net.ssid} ist nicht erreichbar. Rollläden und Zeitpläne laufen trotzdem.`, "internet", "warn"]);
   for (const [name, i] of pis()) {
@@ -429,6 +430,7 @@ function status(b) {
   if (b.state === "opening") return "Fährt hoch";
   if (b.state === "closing") return "Fährt runter";
   if (b.state === "calibrating") return "Misst sich ein";
+  if (b.jam) return "Motor klemmt";
   return b.pos == null ? "Position unbekannt" : b.pos >= 99 ? "Offen" : b.pos <= 1 ? "Geschlossen" : "Teilweise offen";
 }
 function render() {
@@ -446,7 +448,7 @@ function render() {
     if (!c) { c = makeCard(b); cards.set(b.id, c); $("#cards").append(c.root); }
     c.name.textContent = b.name; c.dir.textContent = dirOf(b); c.st.textContent = status(b);
     c.root.classList.toggle("moving", ["opening", "closing", "calibrating"].includes(b.state));
-    c.root.classList.toggle("bad", b.online === false || !!b.error || b.profile === "switch");
+    c.root.classList.toggle("bad", b.online === false || !!b.error || b.jam || b.profile === "switch");
     c.root.classList.toggle("gone", b.online === false);
     c.root.classList.toggle("unknown", b.pos == null);
     if (!c.drag) paint(c, b.pos);
@@ -905,8 +907,8 @@ function renderSetup() {
       el("div", { class: "acts" }, mine && r.home ? el("button", { class: "primary", onclick: () => api("POST", "setup/home-move", { ip: r.ip, mac: r.mac, name: "" }) }, "Zurückholen") : mine ? el("button", { disabled: true }, "Angelegt") :
         el("button", { class: "primary", onclick: () => r.home ? confirmBox("Steuert er einen Rollladen?", `„${r.name || r.model || "Shelly"}“ (${r.ip}) wird auf Rollladen umgestellt und wechselt vom Heimnetz zum Hotspot. Steuert er etwas anderes, zum Beispiel eine Lüftung, bitte abbrechen.`, "Ja, übernehmen", async () => { if (await api("POST", "setup/home-move", { ip: r.ip, mac: r.mac, name: r.name || "" })) awaiting = true; }) : r.profile === "cover" ? adopt(r) : confirmBox("Steuert er einen Rollladen?", `„${r.name || r.model || "Shelly"}“ (${r.ip}) wird jetzt auf Rollladen umgestellt. Erst danach kannst du ihn fahren. Steuert er etwas anderes, zum Beispiel eine Lüftung, bitte abbrechen.`, "Ja, umstellen", () => adopt(r)) }, "Anlegen")));
   })); }
-  if (changed("manage", S.blinds.map(b => [b.id, b.name, b.ip, b.up, b.down, b.facing, b.sun, b.calibrated, b.online, b.profile, b.error]))) $("#manage").replaceChildren(...(S.blinds.length ? S.blinds.map(b =>
-    choice(b.name, `${b.ip}, ${b.online === false || b.error ? status(b) : b.calibrated ? "eingemessen" : `hoch ${b.up} s, runter ${b.down} s`}${b.facing != null ? ", " + facingText(b.facing) : ""}`, () => editDialog(b))) : [el("p", { class: "item muted" }, "Noch keine angelegt.")]));
+  if (changed("manage", S.blinds.map(b => [b.id, b.name, b.ip, b.up, b.down, b.facing, b.sun, b.calibrated, b.online, b.profile, b.error, b.jam, b.guard]))) $("#manage").replaceChildren(...(S.blinds.length ? S.blinds.map(b =>
+    choice(b.name, `${b.ip}, ${b.online === false || b.error || b.jam ? status(b) : b.calibrated ? "eingemessen" : `hoch ${b.up} s, runter ${b.down} s, ${b.guard ? `Klemmschutz ab ${b.guard} W` : "ohne Klemmschutz"}`}${b.facing != null ? ", " + facingText(b.facing) : ""}`, () => editDialog(b))) : [el("p", { class: "item muted" }, "Noch keine angelegt.")]));
 }
 function timesDialog(b, up, down) {
   const others = S.blinds.filter(o => o.id !== b.id), sel = new Set(), box = chips(others.map(o => [o.id, `${label(o)} (${o.up}/${o.down} s)`]), sel);

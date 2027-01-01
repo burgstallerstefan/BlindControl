@@ -12,7 +12,7 @@ Beide sind mit einem LAN-Kabel direkt verbunden. Der Main-Pi erreicht die Shelly
 
 ## Installieren
 
-Ein USB-Stick genügt für beide Pis. Ausführlich mit Bildern: [Anleitung](anleitung/Arx-Anleitung.pdf), als [Heft zum Drucken und Falten](anleitung/Arx-Anleitung-Heft-zum-Falten.pdf) (beidseitig, an der kurzen Kante spiegeln).
+Ein USB-Stick genügt für beide Pis. Ausführlich mit Bildern: [Anleitung](anleitung/Arx-Anleitung.pdf), als [Heft zum Drucken und Falten](anleitung/Arx-Anleitung-Heft-zum-Falten.pdf) (beidseitig, an der kurzen Kante spiegeln). English: [manual](anleitung/Arx-Manual.pdf), [booklet](anleitung/Arx-Manual-Booklet.pdf).
 
 1. `arx-installer.img.xz` aus dem [neuesten Release](https://github.com/burgstallerstefan/BlindControl/releases/latest) laden (GitHub Actions baut sie bei jedem Stand, das dauert nach dem Release noch etwas) und mit dem [Raspberry Pi Imager](https://www.raspberrypi.com/software/) („Eigenes Image“) auf einen USB-Stick schreiben. **Der Inhalt des Sticks wird gelöscht.** Die Frage nach Anpassungen mit „Nein“ beantworten.
 2. Den Pi **ohne SD-Karte** vom Stick starten. Steckt eine alte Karte mit System, startet der Pi sonst von ihr.
@@ -48,6 +48,8 @@ Vor jeder Fahrt muss der Shelly den Rollladen-Modus frisch bestätigen, sonst wi
 „Alle“ und Zeitpläne starten die Motoren im Abstand von 0,4 Sekunden, damit nicht alle Anlaufströme zusammenfallen. Stopp wirkt sofort auf alle.
 
 **Fahrzeiten:** Jeder Rollladen hat eigene Zeiten für hoch und runter. Daraus wird die Position berechnet, Sensoren sind nicht nötig. *Zeiten messen* stoppt sie mit, *Zeiten übernehmen* kopiert sie auf andere Fenster.
+
+**Klemmschutz:** Beim *Zeiten messen* merkt sich BlindControl die höchste Leistung des Motors. Zieht er später mehr als 25 % darüber, hält der Shelly ihn selbst an und die App meldet *Motor klemmt*, bis er wieder fährt. Schon angelegte Rollläden dafür einmal neu messen. Nach *Automatisch einmessen* gilt die Grenze, die der Shelly selbst bestimmt hat. Das schützt den Motor, **nicht Personen oder Tiere**. Einen gerissenen Gurt oder einen leer drehenden Motor erkennt es nicht.
 
 **Zeitpläne** laufen nach Uhrzeit oder nach Sonnenauf- und -untergang, auf Wunsch versetzt („30 Min. nach Sonnenuntergang“) und begrenzt („nicht früher als 07:00“). Dafür einmal den **Standort** wählen, gerechnet wird ohne Internet. 
 

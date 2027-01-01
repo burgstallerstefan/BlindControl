@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Arx Manual</title>
+<style>
+@page { size: 148mm 210mm; margin: 9mm 9mm 12mm; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 9pt/1.4 Inter, sans-serif; color: #17232b; }
+h1 { font-size: 15.5pt; line-height: 1.2; margin: 14pt 0 7pt; break-after: avoid; }
+h2 { font-size: 10.4pt; margin: 10pt 0 4pt; break-after: avoid; }
+p { margin: 0 0 6pt; }
+ul, ol { margin: 0 0 6pt; padding-left: 13pt; } li { margin-bottom: 2.5pt; break-inside: avoid; }
+section { break-before: page; } section:not(.flow) > h1:first-child { margin-top: 0; }
+.flow { break-before: auto; }
+table { width: 100%; border-collapse: collapse; margin: 0 0 7pt; }
+th { text-align: left; font-size: 7.5pt; color: #52606b; }
+td, th { padding: 3pt 6pt 3pt 0; vertical-align: top; border-bottom: .6pt solid #d9dfe3; }
+td:first-child { font-weight: 600; width: 31%; } tr { break-inside: avoid; } tr:first-child { break-after: avoid; }
+code { font: 8pt Consolas, monospace; background: #edf1f4; padding: 0 2pt; border-radius: 2pt; }
+.box { background: #fdefd9; border-radius: 4pt; padding: 6pt 8pt; margin: 0 0 8pt; break-inside: avoid; }
+figure { margin: 0 0 8pt; break-inside: avoid; } figure img { width: 100%; display: block; border-radius: 3pt; }
+figcaption { font-size: 8pt; color: #52606b; margin-top: 3pt; }
+.small img { width: 52%; margin: 0 auto; } .mid img { width: 62%; margin: 0 auto; }
+.toc div { display: flex; margin-bottom: 8.5pt; } .toc i { flex: 1; border-bottom: .8pt dotted #9aa7b0; margin: 0 4pt 3pt; } .toc b { font-weight: 600; }
+.cover { padding-top: 38mm; } .cover img { width: 88mm; } .cover h1 { font-size: 27pt; margin: 20pt 0 8pt; } .cover p { color: #52606b; margin: 0 0 3pt; }
+.end { text-align: center; padding-top: 68mm; } .end img { width: 60mm; }
+.list td, .list th { border: .8pt solid #b4c0cc; height: 18pt; padding: 2pt; } .list th { border: 0; }
+svg text { font-family: Inter, sans-serif; text-anchor: middle; fill: #17232b; }
+</style></head><body>
+
+<div class="cover"><img src="bilder/logo.png" alt=""><h1>Manual</h1><p>Arx roller shutter control</p><p>Installation, operation and maintenance</p><p>Version 2.0, January 2027</p>
+<p style="margin-top:14pt">The Arx app is in German. This manual gives the German button text in bold, with the English meaning in brackets where it is first used.</p></div>
+
+<section class="toc"><h1>Contents</h1><!--TOC--></section>
+
+<section><h1>1. Safety</h1>
+<div class="box"><b>Read this chapter completely before installation and first use.</b> Keep the manual near the device.</div>
+<h2>Electrical safety</h2>
+<ul><li><b>Danger to life from 230 volts.</b> Shellys and motors carry mains voltage. Installation, wiring and replacement only by a qualified electrician and with the circuit breaker switched off.</li>
+<li>Connect wall switches only to inputs S1 and S2 of the Shelly. Only the Shelly switches the motor. A switch wired directly to the motor can power both directions at once and destroy the motor.</li>
+<li>Use exactly one Shelly per motor. The electrician checks that it is suitable for the motor's power.</li>
+<li>The motor needs its own, correctly adjusted limit switches. They stop the shutter in its end positions, not the software.</li></ul>
+<h2>Moving shutters</h2>
+<ul><li><b>The system has no protection against trapping people.</b> People, animals and objects are not detected. Keep children and animals away from moving shutters.</li>
+<li>Shutters can start moving <b>at any time without warning</b> because of schedules, phones or the touchscreen. Switch off the circuit breaker before cleaning or repair. Pausing the schedules is not enough.</li>
+<li>If a shutter jams or makes unusual noises, press stop immediately and do not use it until it has been checked.</li></ul>
+<h2>Being locked out and escape routes</h2>
+<ul><li>A schedule can close a patio door while someone is outside. Exclude such doors from the schedules.</li>
+<li>The shutters cannot be moved during a power cut. Every bedroom needs an escape route that works without electricity.</li></ul>
+<h2>Frost and storms</h2>
+<ul><li>Do not move frozen shutters, the motor and slats can be damaged. Pause the schedules when there is ice.</li>
+<li>The system does not measure wind and does not react to storms.</li></ul>
+<h2>Network and data</h2>
+<ul><li>The app has no login. Every device in the same network can operate the shutters. Give guests only the guest Wi-Fi, and do not expose the Main Pi to the internet through the router.</li>
+<li>Backups contain photos and the hotspot password. Store USB sticks with a backup safely and do not pass them on.</li>
+<li>Installing erases the SD card, and writing the image erases the USB stick. Check their contents first.</li></ul></section>
+
+<section class="flow"><h1>2. Overview and connections</h1>
+<p>Arx controls roller shutters through Shelly devices in their own Wi-Fi. The system works locally and needs no internet to operate.</p>
+<svg viewBox="0 0 370 165" width="100%"><g fill="#eaf1fa" stroke="#9fb4c8"><rect x="52" y="4" width="88" height="34" rx="5"/><rect x="228" y="66" width="88" height="34" rx="5"/><rect x="228" y="128" width="88" height="34" rx="5"/><g fill="#d6e8f5"><rect x="52" y="66" width="88" height="34" rx="5"/><rect x="52" y="128" width="88" height="34" rx="5"/></g></g>
+<g stroke-width="1.8" stroke="#1c5f92"><path d="M140 83H228M96 100V128"/><path d="M96 38V66M140 145H228" stroke="#7a3fc0" stroke-dasharray="3 2"/></g>
+<g font-size="9" font-weight="600"><text x="96" y="19">Home network</text><text x="96" y="81">Main Pi</text><text x="272" y="86">Touchscreen</text><text x="96" y="143">Repeater Pi</text><text x="272" y="143">Shellys</text></g>
+<g font-size="7"><text x="96" y="31">Router and phones</text><text x="96" y="93">Ground floor</text><text x="96" y="155">Attic</text><text x="272" y="155">in Wi-Fi ShellyAP</text><text x="113" y="55">Wi-Fi</text><text x="184" y="79">HDMI and USB</text><text x="120" y="117">LAN cable</text><text x="184" y="141">Hotspot</text></g></svg>
+<table><tr><th></th><th>Main Pi</th><th>Repeater Pi</th></tr>
+<tr><td>Task</td><td>App, control, schedules, backup, updates</td><td>Hotspot for the Shellys</td></tr>
+<tr><td>Location</td><td>For example the ground floor</td><td>For example the attic, close to the Shellys</td></tr>
+<tr><td>Built-in Wi-Fi</td><td>Connects to the home network</td><td>Provides the Wi-Fi <code>ShellyAP</code></td></tr>
+<tr><td>Screen</td><td>Touchscreen</td><td>Only for the installation</td></tr></table>
+<h2>How it works together</h2>
+<p>The repeater brings the Shellys' Wi-Fi to where they are installed. All commands come from the Main Pi over the LAN cable. Every Shelly must reach the repeater's hotspot directly. Place the repeater as centrally to the Shellys as possible, and not in a metal cabinet.</p>
+<p>If the repeater or the LAN cable fails, the shutters can only be operated with the wall switches. Schedules do not run during this time, and the app reports a fault.</p>
+<h2>Connections</h2>
+<table><tr><th>Connection</th><th>Main Pi</th><th>Repeater Pi</th></tr>
+<tr><td>Power</td><td>Power supply 5 V, 2.5 A, Micro-USB</td><td>Power supply 5 V, 2.5 A, Micro-USB</td></tr>
+<tr><td>LAN</td><td>Cable to the Repeater Pi</td><td>Cable to the Main Pi</td></tr>
+<tr><td>Screen</td><td>Touchscreen via HDMI or ribbon cable</td><td>HDMI, only for installation</td></tr>
+<tr><td>USB</td><td>USB cable of the touchscreen, if present, and USB stick for backups</td><td>Only the installation stick</td></tr></table>
+<ol><li>Connect the Main Pi and Repeater Pi directly with a LAN cable. It may be up to 100 m long. A switch in between is allowed.</li>
+<li>Connect screen and USB, <b>the power supply last</b>.</li>
+<li>Never disconnect a Pi from power during installation, update or backup.</li></ol></section>
+
+<section><h1>3. Installation</h1>
+<h2>What you need</h2>
+<ul><li>Two Raspberry Pi 3 Model B or B+ with power supplies</li><li>One SD card per Pi, at least 4 GB. It is overwritten, so its contents do not matter. No card reader is needed.</li><li>One USB stick, at least 4 GB, for both Pis</li><li>Touchscreen, or a screen with a mouse</li><li>A PC and the file <code>arx-installer.img.xz</code></li></ul>
+<h2>Step 1: Prepare the USB stick</h2>
+<ol><li>Install the <b>Raspberry Pi Imager</b> from raspberrypi.com/software and open it.</li>
+<li>Under operating system, choose the last entry <b>Use custom</b> and open the file <code>arx-installer.img.xz</code>. Do not unpack it first.</li>
+<li>Under storage, choose the <b>USB stick</b>. Check name and size: all data on the selected drive is erased.</li>
+<li>Answer the question about customisation with <b>No</b> and start writing.</li>
+<li>If Windows then offers to format a drive, choose <b>Cancel</b>. Windows cannot read the Linux part of the stick.</li></ol>
+<h2>Step 2: Install the Main Pi</h2>
+<ol><li><b>Remove the SD card.</b> Disconnect the Pi from power first. If the card holds a bootable system, the Pi always starts from it, and there is no key to choose. An empty card can stay in.</li>
+<li><b>Start from the USB stick.</b> Connect USB stick and screen and switch on. The installer appears after the logo.</li>
+<li><b>Insert the SD card again</b> while the installer is shown. It reports “SD-Karte gefunden” (SD card found) and the size.</li></ol>
+<figure><img src="bilder/7-59.png"><figcaption>Choose <b>Main Application</b>.</figcaption></figure>
+<figure><img src="bilder/7-60.png"><figcaption>Tap <b>Löschen und installieren</b> (erase and install).</figcaption></figure>
+<figure><img src="bilder/7-61.png"><figcaption>Wait for the installation. Do not switch off.</figcaption></figure>
+<figure><img src="bilder/8-64.png"><figcaption>Remove the USB stick. The Pi restarts on its own.</figcaption></figure>
+<ol start="4"><li>After the restart the app appears full screen. If needed, adjust the orientation under <b>Einstellungen → Bildschirm drehen</b> (settings, rotate screen) and connect the home Wi-Fi under <b>Einstellungen → Internet</b>.</li></ol>
+<h2>Taking over data</h2>
+<p>If there is data on the stick or the SD card, the installer also asks what the Main Application should start with. Otherwise it starts empty.</p>
+<table><tr><th>Choice</th><th>Use</th></tr>
+<tr><td>Leer starten<br>(start empty)</td><td>First installation without data. A backup can also be restored in the app afterwards.</td></tr>
+<tr><td>Backup vom Stick nehmen<br>(use backup from stick)</td><td>Appears if the stick holds a backup (<code>backup.zip</code>). Takes over all settings, and Shellys already set up reconnect on their own. If it contains no shutters, a list from the previous version on the SD card is used.</td></tr>
+<tr><td>Bisherige Einstellungen behalten<br>(keep current settings)</td><td>Appears if Arx is already installed on the SD card. The settings are also saved to the stick.</td></tr></table>
+<h2>Step 3: Install the repeater</h2>
+<ol><li>On the second Pi, also remove the SD card, connect the same USB stick and a screen, and switch on.</li>
+<li>Insert the SD card again as soon as the installer appears. Choose <b>Repeater Application</b> and install.</li>
+<li>Remove the USB stick and connect the LAN cable to the Main Pi. The repeater no longer needs a screen.</li>
+<li>In the app, check under <b>Einstellungen → Verbindungen</b> (settings, connections) that the repeater is shown as connected. It receives the hotspot password from the Main Pi. Under <b>Raspberry Pis</b> the repeater must show “ShellyAP läuft” (running).</li></ol>
+<h2>Enabling a Raspberry Pi 3 Model B without Plus</h2>
+<p>The 3B+ starts from the USB stick out of the box. The 3B without Plus (printed “Model B V1.2”) must be enabled once. This stays stored in the Pi permanently. You need an SD card with the Main Application already installed (image 2.0.33 or later):</p>
+<ol><li>Switch off both Pis. Put the Main Pi's SD card and a screen on the new Pi, then switch on.</li>
+<li>Choose <b>Einstellungen → Start vom USB-Stick freischalten</b> (enable start from USB stick). The Pi restarts.</li>
+<li>“Freigeschaltet” (enabled) is then shown at the top of the settings.</li>
+<li>Switch off and put the SD card back in the Main Pi. Install the new Pi with step 3.</li></ol>
+<p>Alternatively, with a card reader: format an SD card with FAT32, copy the file <code>bootcode.bin</code> from the drive <code>BCSTICK</code> onto it and create an empty file <code>timeout</code>. Insert card and USB stick and switch on.</p>
+<h2>Installing the repeater without a screen</h2>
+<p>On the PC, open the file <code>blindcontrol.txt</code> on the drive <code>BCSTICK</code> and set <code>automatisch=repeater</code>. The Pi then installs without asking and erases the inserted SD card. Before installing a Main Pi, set the entry back to <code>automatisch=</code>.</p></section>
+
+<section><h1>4. Setting up shutters</h1>
+<div class="box"><b>Requirement:</b> A qualified electrician has checked the Shellys, motors and wall switches. See the chapter Safety.</div>
+<div class="box"><b>A new Shelly is in switch mode out of the box.</b> In this mode it does not lock the two directions against each other. Do not use the wall switches until the shutter has been added in the app. Arx changes the Shelly to shutter mode when adding it and never moves it before that.</div>
+<p>Open <b>Einstellungen → Hinzufügen</b> (settings, add) and choose where to find the Shelly:</p>
+<figure><img src="bilder/10-70.png"><figcaption>Adding a shutter</figcaption></figure>
+<table><tr><th>Choice</th><th>Use</th></tr>
+<tr><td>Neuer Shelly<br>(new Shelly)</td><td>Device as delivered or after a reset. The hotspot is off for about one minute during the search.</td></tr>
+<tr><td>Shelly ist schon im Netz<br>(already in the network)</td><td>Devices already connected to the repeater's hotspot</td></tr>
+<tr><td>Im Heimnetz suchen<br>(search home network)</td><td>Devices already in your own Wi-Fi. The Main Pi must be connected to the same home network under <b>Einstellungen → Internet</b>.</td></tr></table>
+<h2>Adding one shutter</h2>
+<ol><li>Tap <b>Einrichten</b> (set up) or <b>Anlegen</b> (add) next to the Shelly found. It is changed to shutter mode first.</li>
+<li>Tap <b>Kurz runter</b> (briefly down) to identify the shutter. If it moves up, choose <b>Fährt verkehrt herum</b> (runs the wrong way).</li>
+<li>Enter a name and choose the direction the window faces. On a phone the compass helps.</li>
+<li>Start <b>Zeiten messen</b> (measure times): the shutter moves all the way up, down and up again. Tap each time it reaches the end position. Arx calculates the position from these times and also learns the limit for the jam protection.</li>
+<li>Test up, down and stop in the app and at the wall switch.</li></ol>
+<figure><img src="bilder/11-74.png"><figcaption>Identify, name and measure the window</figcaption></figure>
+<h2>Moving Shellys from the home network</h2>
+<p>The search changes nothing. Through the router the Main Pi reaches every device in the home network, including those in the attic. Shellys you take over are changed to shutter mode and then move to the hotspot. If a Shelly cannot reach the hotspot, it returns to the home network, provided it is in the same Wi-Fi as the Main Pi.</p>
+<figure><img src="bilder/12-77.png"><figcaption>Result of the search in the home network</figcaption></figure>
+<h2>Adding several at once</h2>
+<p><b>Alle anlegen</b> (add all) appears if more than one Shelly was found. Afterwards open each shutter in the list, name it and measure it.</p>
+<figure><img src="bilder/13-80.png"><figcaption>Select only devices that control a shutter</figcaption></figure>
+<div class="box"><b>Do not select Shellys that control something else,</b> such as ventilation or lights. They would be changed to shutter mode and leave the home network.</div>
+<p>For windows of the same size, the times can be copied with <b>Zeiten übernehmen</b> (copy times). The jam protection is not copied, each shutter must be measured for it. <b>Alle in Ausgangsposition</b> (all to start position) opens all shutters fully, for example before measuring.</p></section>
+
+<section><h1>5. Operation</h1>
+<figure><img src="bilder/14-83.png"><figcaption>Home screen</figcaption></figure>
+<figure><img src="bilder/14-84.png"><figcaption>Fault: red bar with advice, the affected window is grey</figcaption></figure>
+<ul><li><b>Single shutter:</b> arrow up, stop or arrow down. Dragging in the window picture sets a position in between.</li>
+<li><b>All shutters:</b> buttons in the header. The motors start shortly after one another, stop acts on all immediately.</li>
+<li><b>Wall switches</b> keep working. The app shows the movement.</li>
+<li><b>Question mark instead of a percentage:</b> the position is unknown. Open or close the shutter fully once.</li></ul>
+<h2>Messages</h2>
+<table><tr><th>Colour</th><th>Meaning</th></tr>
+<tr><td>Red</td><td>Fault, for example Shelly or repeater not reachable, or a jammed motor</td></tr>
+<tr><td>Yellow</td><td>Warning, for example temperature, power supply or internet</td></tr>
+<tr><td>Light grey</td><td>Information, for example an update in progress. Disappears on its own.</td></tr></table>
+<p>Tapping shows details and how to fix the problem. <b>Ausblenden</b> (hide) removes a message from the bar. It stays visible under <b>Einstellungen → Meldungen</b> (settings, messages) and can be brought back with <b>Alle wieder anzeigen</b> (show all again).</p>
+<h2>Jam protection</h2>
+<p>During <b>Zeiten messen</b> Arx learns how much power the motor needs at most. If it later draws clearly more, the Shelly stops it and the app reports <b>Motor klemmt</b> (motor jammed).</p>
+<p>Check whether something is in the way or the shutter is frozen, then move it again. The message disappears with the next movement.</p>
+<p>The list in the settings shows for each shutter whether the jam protection (<b>Klemmschutz</b>) is active. If it says <b>ohne Klemmschutz</b> (without jam protection), run <b>Zeiten messen</b> once.</p>
+<p><b>It protects the motor, not people or animals</b> (see the chapter Safety). It does not detect a torn strap.</p></section>
+
+<section><h1>6. Schedules and sun</h1>
+<figure><img src="bilder/16-89.png"><figcaption>Overview of the schedules</figcaption></figure>
+<figure><img src="bilder/17-92.png"><figcaption>Schedule based on the sun at the window</figcaption></figure>
+<table><tr><th>Trigger</th><th>Function</th></tr>
+<tr><td>Uhrzeit (time)</td><td>Fixed time on the chosen weekdays</td></tr>
+<tr><td>Aufgang, Untergang<br>(sunrise, sunset)</td><td>Position of the sun at your location, optionally earlier or later, with a limit such as “not before 07:00”</td></tr>
+<tr><td>Sonne am Fenster<br>(sun at the window)</td><td>Shades each window as soon as the sun reaches it and, if wanted, opens it again afterwards</td></tr></table>
+<p>Schedules based on the sun need a place under <b>Einstellungen → Standort</b> (settings, location). For “Sonne am Fenster” the direction of each window must also be set. The calculation works without internet.</p>
+<ul><li>Clouds, trees and neighbouring buildings are not considered. Schedules can be paused individually, for example in winter.</li>
+<li>If a shutter was moved by hand in the meantime, the sun schedule does not move it back.</li>
+<li>A shutter that is already further closed is not opened for shading.</li></ul></section>
+
+<section><h1>7. Calendar</h1>
+<figure><img src="bilder/18-95.png"><figcaption>Events from all subscribed calendars</figcaption></figure>
+<p>Calendars are only displayed. Events cannot be changed in Arx. The Main Pi needs internet for this.</p>
+<h2>Subscribing to a calendar</h2>
+<p>Open <b>Kalender → Kalender abonnieren</b> (subscribe) or <b>Einstellungen → Kalender</b>. Pasting the link is easiest on a phone.</p>
+<table><tr><th>Calendar</th><th>What to do</th></tr>
+<tr><td>Google</td><td>On the PC, in the calendar settings under “Integrate calendar”, copy the secret address in iCal format</td></tr>
+<tr><td>iCloud</td><td>Address <code>caldav.icloud.com</code>, Apple account and an app-specific password</td></tr>
+<tr><td>Nextcloud and others</td><td>ICS link, or CalDAV address with user name and password</td></tr></table>
+<div class="box">Treat the link like a password: anyone who knows it can read the calendar. It is stored only on the Main Pi and in the backup.</div></section>
+
+<section><h1>8. Lock screen and orientation</h1>
+<figure><img src="bilder/19-98.png"><figcaption>Lock screen with photo</figcaption></figure>
+<figure><img src="bilder/19-99.png"><figcaption>It alternates with a clock with weather and the next events.</figcaption></figure>
+<ul><li><b>Waking up:</b> tap the screen once. This tap does not trigger anything yet.</li>
+<li><b>Einstellungen → Sperrbildschirm</b> (lock screen): everything in turn, photos, clock and weather, calendar or a black screen, and the waiting time.</li>
+<li><b>Adding photos:</b> in the same place in the app on a phone.</li>
+<li><b>Einstellungen → Bildschirm drehen</b> (rotate screen): orientation in steps of 90 degrees. The display reloads. The setting is kept after a restart.</li>
+<li><b>Einstellungen → Touch einstellen</b> (adjust touch): tap five points if your finger misses its target.</li></ul></section>
+
+<section><h1>9. Phone and internet</h1>
+<figure class="mid"><img src="bilder/20-102.png"><figcaption>App on a phone</figcaption></figure>
+<h2>Connecting the Main Pi to the home network</h2>
+<p>The Main Pi uses its built-in Wi-Fi for this. On the touchscreen open <b>Einstellungen → Internet</b>, choose <b>WLAN suchen</b> (search Wi-Fi), tap your own Wi-Fi and enter the password. The connection is kept after a restart.</p>
+<h2>Opening the app</h2>
+<p>Connect the phone to the same home network and open <code>http://arx-home.local</code> in the browser. Or use the IP address shown under <b>Einstellungen → Verbindungen</b>. “Add to home screen” in the browser creates an app icon.</p>
+<p>Access from outside your home is not intended. The internet is only used for weather, calendars, the exact time and updates.</p></section>
+
+<section><h1>10. System display</h1>
+<figure><img src="bilder/21-105.png"><figcaption>Einstellungen → Raspberry Pis</figcaption></figure>
+<p>The values come directly from each Raspberry Pi and are updated about every 30 seconds.</p>
+<table><tr><th>Value</th><th>Meaning</th></tr>
+<tr><td>Temperatur</td><td>Processor temperature. A warning appears from 75 °C, from 80 °C the Pi slows down. Provide air circulation and avoid direct sun.</td></tr>
+<tr><td>Strom (power)</td><td>“Zu schwach” (too weak) means low voltage in the last 10 minutes. Use a 5 V, 2.5 A power supply and a short cable.</td></tr>
+<tr><td>Version</td><td>Installed software version</td></tr>
+<tr><td>Hotspot</td><td>On the repeater: “ShellyAP läuft” (running) or the reason why not</td></tr>
+<tr><td>Läuft seit</td><td>Time since the last start</td></tr>
+<tr><td>Speicher frei</td><td>Free and total space on the SD card</td></tr>
+<tr><td>RAM belegt</td><td>Memory in use</td></tr>
+<tr><td>IP-Adresse</td><td>Address in the network</td></tr></table></section>
+
+<section><h1>11. Backup</h1>
+<figure class="small"><img src="bilder/22-108.png"><figcaption>Einstellungen → Backup</figcaption></figure>
+<p>A backup contains shutters, travel times, jam protection limits, window directions, schedules, location, photos, calendar subscriptions and the hotspot password. The password of the home Wi-Fi is not included.</p>
+<h2>Saving to a USB stick</h2>
+<ol><li>Connect the installation stick or a USB stick with FAT32 or exFAT to the Main Pi.</li>
+<li>Choose <b>Einstellungen → Auf USB-Stick sichern</b> (save to USB stick).</li>
+<li>Wait for the message “Du kannst den Stick jetzt abziehen” (you can remove the stick now).</li></ol>
+<p>The previous backup is kept as <code>backup-alt.zip</code>. Make a backup after setting up and after every larger change.</p>
+<h2>Restoring</h2>
+<p>Connect the stick to the Main Pi and choose <b>Vom USB-Stick wiederherstellen</b> (restore from USB stick). All current settings are replaced. On a phone, <b>Backup herunterladen</b> (download) and <b>Backup hochladen</b> (upload) are also available.</p>
+<div class="box"><b>Remove the installation stick after the backup.</b> If it stays in, the Pi may start from the stick instead of the SD card next time. Writing the stick again erases the backup on it. Copy <code>backup.zip</code> to the PC first.</div></section>
+
+<section><h1>12. If something fails</h1>
+<h2>Main Pi or its SD card broken</h2>
+<ol><li>Replace the SD card and, if needed, the Raspberry Pi.</li><li>Start from the installation stick with the backup, see the chapter Installation.</li>
+<li>Choose <b>Main Application</b> and <b>Backup vom Stick nehmen</b> and install.</li>
+<li>Remove the USB stick. The hotspot password comes from the backup, the Shellys do not have to be set up again.</li>
+<li>Connect the home Wi-Fi again under <b>Einstellungen → Internet</b>. Its password is not in the backup.</li></ol>
+<p>Backup on a separate stick: the installer only reads <code>backup.zip</code> on the installation stick. Either copy the file to the drive <code>BCSTICK</code> on the PC, or choose <b>Leer starten</b> in step 3, then connect the backup stick in the app and choose <b>Einstellungen → Vom USB-Stick wiederherstellen</b>.</p>
+<p>Until then the shutters can be operated with the wall switches.</p>
+<h2>Repeater or its SD card broken</h2>
+<p>Replace the SD card, start from the USB stick and install the <b>Repeater Application</b>. No backup is needed: the repeater receives the hotspot password from the Main Pi, and the Shellys reconnect. Until then the shutters can be operated with the wall switches.</p>
+<h2>Shelly broken</h2>
+<p>Have the Shelly replaced by a qualified electrician and set it up with <b>Hinzufügen → Neuer Shelly</b>. Delete the old entry and check schedules that only concern this window.</p>
+<h2>Power cut</h2>
+<p>The system then starts on its own. Without internet the current time is missing, it is then set under <b>Zeitpläne</b> (schedules).</p></section>
+
+<section><h1>13. Updates</h1>
+<p>Automatic updates are switched on by default. The Main Pi needs internet for them.</p>
+<ul><li>The Main Pi looks for a new version every five minutes and installs it as soon as no shutter is moving.</li>
+<li>The new version is stored separately from the running one. If it does not start properly, the previous version is used automatically.</li>
+<li>The repeater then receives the same version from the Main Pi over the LAN cable. It needs no internet.</li>
+<li>Settings and photos are kept.</li></ul>
+<p>The function can be switched off under <b>Einstellungen → Automatische Updates</b>. <b>Jetzt aktualisieren</b> (update now) then appears for starting by hand.</p>
+<div class="box"><b>Do not disconnect a Pi from power during an update.</b> A light grey message shows that it is running.</div>
+<h2>Renewing the operating system</h2>
+<p>Updates concern the Arx software, not the operating system underneath. For a new operating system, make a backup, write the USB stick with the current image and repeat the installation. On the Main Pi choose <b>Bisherige Einstellungen behalten</b>.</p>
+<h2>Changing the hotspot password</h2>
+<p>Choose <b>Einstellungen → Hotspot-Passwort</b>. The repeater and all Shellys must be switched on, because the new password is sent to them first. Then make a new backup.</p></section>
+
+<section><h1>14. Troubleshooting</h1>
+<table><tr><th>Problem</th><th>Solution</th></tr>
+<tr><td>Pi does not start from the USB stick</td><td>Remove the SD card before switching on. Enable a 3B without Plus, see the chapter Installation.</td></tr>
+<tr><td>SD card is not accepted</td><td>At least 4 GB? Check the write protection slider or use another card.</td></tr>
+<tr><td>Touchscreen shows “Die Steuerung startet” (starting) for a long time</td><td>Switch the Main Pi off and on. If that does not help, install again and restore the backup.</td></tr>
+<tr><td>One window is grey</td><td>The Shelly does not answer. Check its power supply, switch the circuit breaker off and on.</td></tr>
+<tr><td>All windows are grey</td><td>Check the repeater's power supply and both ends of the LAN cable. Switch the repeater off and on and wait two minutes.</td></tr>
+<tr><td>“Motor klemmt”<br>(motor jammed)</td><td>Check whether something is in the way or the shutter is frozen, then move it again. If it happens without a cause, repeat <b>Zeiten messen</b>.</td></tr>
+<tr><td>Shelly is not found</td><td>Check power and Wi-Fi reception. If it is in the home Wi-Fi, use <b>Im Heimnetz suchen</b>. If another Wi-Fi is stored, reset the Shelly to factory settings and set it up as <b>Neuer Shelly</b>.</td></tr>
+<tr><td>“Der Repeater ist nicht verbunden” (not connected)</td><td>Check the LAN cable at both Pis and switch on the repeater. It needs up to two minutes after switching on.</td></tr>
+<tr><td>“Der Hotspot am Repeater läuft nicht” (not running)</td><td>Switch the repeater off and on. If the message stays, read the cause under <b>Raspberry Pis</b>. If the Wi-Fi chip is not found, replace the Raspberry Pi, the SD card can be reused.</td></tr>
+<tr><td>Shutter runs the wrong way</td><td>Open the window in the settings and choose <b>Fährt verkehrt herum</b>.</td></tr>
+<tr><td>Position is wrong</td><td>Open or close fully once. Otherwise repeat <b>Zeiten messen</b>.</td></tr>
+<tr><td>arx-home.local not reachable</td><td>Connect the phone to the home Wi-Fi instead of the guest Wi-Fi, or use the IP address.</td></tr>
+<tr><td>Black border on the screen</td><td>Switch off “Overscan” on the monitor or choose “1:1”.</td></tr>
+<tr><td>USB stick is not detected</td><td>Connect the stick to the Main Pi. It must be formatted with FAT32 or exFAT.</td></tr></table>
+<h2>Diagnostics</h2>
+<p><b>Einstellungen → Diagnose → Auf USB-Stick speichern</b> saves the logs of both Pis without passwords. On a phone use <b>Diagnose herunterladen</b> (download). <b>Fernzugriff (SSH)</b> (remote access) can only be switched on at the touchscreen and is off again after a restart.</p>
+<h1>15. Technical data</h1>
+<table><tr><th>Item</th><th>Value</th></tr>
+<tr><td>Hardware</td><td>2 × Raspberry Pi 3 Model B or B+</td></tr><tr><td>Power supply</td><td>5 V, 2.5 A per Raspberry Pi</td></tr><tr><td>Storage</td><td>SD card from 4 GB per Raspberry Pi</td></tr><tr><td>Shutter actuator</td><td>Shelly Plus 2PM</td></tr><tr><td>Hotspot on the repeater</td><td><code>ShellyAP</code>, 192.168.8.1, 2.4 GHz</td></tr><tr><td>Home network on the Main Pi</td><td>Built-in Wi-Fi, address from the router</td></tr><tr><td>LAN addresses</td><td>Main Pi 192.168.10.2, repeater 192.168.10.3</td></tr></table></section>
+
+<section><h1>16. List of shutters</h1><p>To fill in during setup.</p>
+<table class="list"><tr><th>Window</th><th>Direction</th><th>IP address</th><th>up</th><th>down</th></tr><!--ROWS--></table>
+<p>Last backup on: ____________________</p></section>
+
+<section class="end"><img src="bilder/logo.png" alt=""><p>http://arx-home.local</p></section>
+</body></html>

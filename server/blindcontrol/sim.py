@@ -12,7 +12,9 @@ class SimShelly:
         self.real = 100.0                  # echte Position
         self.state, self.since, self.until = "stopped", 0.0, 0.0
         self.calibrated = False
-        self.cfg = {"maxtime_open": 60.0, "maxtime_close": 60.0, "invert_directions": False}
+        self.cfg = {"maxtime_open": 60.0, "maxtime_close": 60.0, "invert_directions": False, "obstruction_detection": {
+            "enable": False, "direction": "both", "action": "stop", "power_thr": 1000, "holdoff": 1}}
+        self.watts, self.stuck, self.errors, self.began = 120.0, False, [], 0.0  # klemmt er, zieht der Motor das Doppelte
         self.outputs = [False, False]
         self.offline_until = 0.0
         self.runner = None
@@ -30,21 +32,33 @@ class SimShelly:
         if self.state == "calibrating":
             if now >= self.until:
                 self.state, self.calibrated, self.real = "open", True, 100.0
+                self.cfg["obstruction_detection"]["power_thr"] = self.watts * 1.15
             return
         if self.state in ("opening", "closing"):
             t = min(now, self.until) - self.since
             sign = 100 / self.up if self.state == "opening" else -100 / self.down
-            self.real = min(100.0, max(0.0, self.real + t * sign))
+            if not self.stuck:
+                self.real = min(100.0, max(0.0, self.real + t * sign))
             self.since = min(now, self.until)
             end = 100.0 if self.state == "opening" else 0.0
             if self.calibrated and self.real == end:
                 self.state = "open" if end else "closed"
             elif now >= self.until:
                 self.state = "stopped"
+            g = self.cfg["obstruction_detection"]
+            if g["enable"] and self.since - self.began > g["holdoff"] and self.load() > g["power_thr"]:
+                self.state, self.errors = "stopped", ["obstruction"]
+
+    def load(self):
+        """Leistung in Watt. Am Anschlag schaltet der Endschalter den Motor ab."""
+        if self.state not in ("opening", "closing") or self.real == (100.0 if self.state == "opening" else 0.0):
+            return 0.0
+        return self.watts * 2 if self.stuck else self.watts
 
     def run(self, state, seconds):
         self.tick()
-        self.state, self.since = state, time.monotonic()
+        self.state, self.since, self.errors = state, time.monotonic(), []
+        self.began = self.since
         self.until = self.since + seconds
 
     def rpc(self, method, p):
@@ -75,12 +89,16 @@ class SimShelly:
                 raise AssertionError("Beide Richtungen gleichzeitig an")
             return {"was_on": was}
         if method == "Cover.GetStatus":
-            return {"id": 0, "state": self.state, "pos_control": self.calibrated,
+            return {"id": 0, "state": self.state, "pos_control": self.calibrated, "apower": self.load(),
+                    **({"errors": self.errors} if self.errors else {}),
                     "current_pos": round(self.real) if self.calibrated else None}
         if method == "Cover.GetConfig":
             return {"id": 0, **self.cfg}
         if method == "Cover.SetConfig":
-            self.cfg.update(p["config"])
+            if self.state in ("opening", "closing", "calibrating"):
+                raise ValueError("Cover is moving")
+            for k, v in p["config"].items():
+                self.cfg[k] = self.cfg[k] | v if isinstance(v, dict) else v
             return {"restart_required": False}
         if method == "Cover.Open":
             self.run("opening", p.get("duration", self.cfg["maxtime_open"]))

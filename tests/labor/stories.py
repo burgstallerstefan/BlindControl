@@ -255,6 +255,30 @@ def shelly_ohne_strom():
     drive("close")
 
 
+@story("Motor klemmt: Der Shelly hält ihn an, die App meldet es, danach fährt er wieder")
+def motor_klemmt():
+    adopted()
+    drive("open")
+    s = shellys()["Bad"]
+    b = next(b for b in state()["blinds"] if b["mac"] == s["mac"])
+    mine = lambda: next(x for x in state()["blinds"] if x["id"] == b["id"])
+    for dir, end in (("close", 0), ("open", 100)):      # wie "Zeiten messen" in der App
+        app("POST", f"blinds/{b['id']}/measure", {"dir": dir})
+        until(f"Bad am Anschlag ({end} %)", lambda: shellys()["Bad"]["window"] == end, 60)
+        r = app("POST", f"blinds/{b['id']}/measured")
+        app("PUT", "times", {"blinds": [b["id"]], "up" if dir == "open" else "down": r["seconds"], "down" if dir == "open" else "up": 30})
+    assert mine()["guard"] == 150, mine()
+    time.sleep(5)       # naechste Abfrage uebertraegt die Grenze
+    lab("jam", n=s["n"], on=True)
+    app("POST", "all/close")
+    until("App meldet das Klemmen", lambda: mine()["jam"] and mine()["state"] == "stopped", 15)
+    until("die anderen sind zu", lambda: sorted(x["window"] for x in shellys().values()) == [0, 0, 100], 60)
+    assert mine()["pos"] > 50 and [x["jam"] for x in state()["blinds"]].count(True) == 1, state()["blinds"]
+    lab("jam", n=s["n"], on=False)
+    drive("close")
+    assert not mine()["jam"]
+
+
 @story("Angelegte Shellys hängen wieder im Heimnetz: finden und zurückholen")
 def angelegt_aber_im_heimnetz():
     adopted()

@@ -38,6 +38,9 @@ def read_backup(path):
                 b = new_blind(it["name"], it["ip"], it["up"], it["down"], it["mac"])
                 b["id"] = str(raw[it["ip"]].get("id") or b["id"])[:32]
                 b["facing"] = clean_facing(raw[it["ip"]].get("facing"))
+                power = raw[it["ip"]].get("power")
+                if isinstance(power, dict) and all(type(power.get(k)) in (int, float) and 0 < power[k] < 5000 for k in ("open", "close")):
+                    b["power"] = {k: power[k] for k in ("open", "close")}  # gemessene Leistung fuer den Klemmschutz
                 blinds.append(b)
             if len({b["id"] for b in blinds}) != len(blinds):
                 raise ValueError

@@ -79,6 +79,16 @@ ROTATIONS = (None, 0, 90, 180, 270)  # None: wie in blindcontrol.txt
 MEASURE_MAX = 120  # Sekunden
 
 
+GUARD = 1.25      # Klemmschutz: so viel mehr als beim Messen darf der Motor ziehen
+GUARD_MIN = 10    # Watt; darunter hat der Shelly beim Messen keinen laufenden Motor gesehen
+
+
+def guard(b):
+    """Ab so viel Watt klemmt der Motor. None, solange nicht beide Richtungen gemessen sind."""
+    p = b.get("power") or {}
+    return round(max(p.values()) * GUARD) if p.get("open") and p.get("close") else None
+
+
 class Runtime:
     """Fluechtiger Zustand eines Rollladens."""
 
@@ -93,6 +103,8 @@ class Runtime:
         self.stop_at = None     # vorgegebenes Fahrtende, wenn wir eine Dauer mitgegeben haben
         self.travel = 0         # gefahrener Weg in %, solange die Position unbekannt ist
         self.error = ""
+        self.jam = False        # der Shelly hat angehalten, weil der Motor klemmt
+        self.peak = 0           # hoechste Leistung waehrend der Zeitmessung in Watt
         self.measure = None     # laufende Zeitmessung: (Richtung, Start, Ende oder None)
         self.lock = asyncio.Lock()
 
@@ -205,7 +217,7 @@ class Manager:
                 "facing": b.get("facing"), "sun": self._sun_today(b, now),
                 "pos": None if r.pos is None else round(r.pos), "state": r.state,
                 "online": r.online, "profile": r.profile, "calibrated": r.calibrated,
-                "error": r.error})
+                "error": r.error, "jam": r.jam, "guard": None if r.calibrated else guard(b)})
         return {"next": self.next_run(now), "sun": self.sun_info(now),
                 "repeater": self.repeater(), "system": {"main": self.main_info, "repeater": self.repeater_info},
                 "screen": self.store.settings["screen"], "photos": self.photos.names(), "weather": self.weather,
@@ -224,7 +236,7 @@ class Manager:
     async def _poll_loop(self, b):
         r = self.rt[b["id"]]
         while True:
-            before = (r.online, r.state, r.pos, r.profile, r.calibrated, r.error)
+            before = (r.online, r.state, r.pos, r.profile, r.calibrated, r.error, r.jam)
             try:
                 async with r.lock:
                     await self._poll(b, r)
@@ -233,7 +245,7 @@ class Manager:
             except Exception as e:  # ein Geraet darf die Ueberwachung nie beenden
                 r.error = f"Unerwartete Antwort: {e}"
                 print(f"{b['name']} ({b['ip']}): {e!r}", flush=True)
-            if before != (r.online, r.state, r.pos, r.profile, r.calibrated, r.error):
+            if before != (r.online, r.state, r.pos, r.profile, r.calibrated, r.error, r.jam):
                 self.notify()
             await asyncio.sleep(5 if r.online is False else 0.7 if r.state in ("opening", "closing") else 2)
 
@@ -258,11 +270,15 @@ class Manager:
             st = await sh.rpc("Cover.GetStatus", {"id": 0})
         r.online, r.error = True, ""
         self._apply(b, r, st)
+        if r.measure and r.state in MOVING and time.monotonic() - r.measure[1] > 1:  # ohne Anlaufstrom
+            r.peak = max(r.peak, st.get("apower") or 0)
         if r.measure and r.state not in MOVING and not r.measure[2]:
             r.measure = (*r.measure[:2], time.monotonic())
         if b.get("sync") and r.state not in MOVING:  # Fahrzeiten noch nicht ans Geraet uebertragen
             if not r.calibrated:
                 await sh.set_times(b["up"], b["down"])
+                if guard(b):
+                    await sh.set_guard(True, guard(b))
             b["sync"] = False
             self.store.save()
 
@@ -284,12 +300,14 @@ class Manager:
             await sh.make_cover(b["up"], b["down"], setup=True)
             r.profile = "cover"
             b.pop("convert")
+            b["sync"] = True  # auch der Klemmschutz muss wieder ins Geraet
             self.store.save()
 
     def _apply(self, b, r, st):
         now = time.monotonic()
         old, new = r.state, st.get("state", "stopped")
         r.calibrated = bool(st.get("pos_control"))
+        r.jam = "obstruction" in (st.get("errors") or ())  # bleibt bis zur naechsten Fahrt
         if r.calibrated and st.get("current_pos") is not None:
             r.pos = float(st["current_pos"])
         else:
@@ -371,7 +389,7 @@ class Manager:
         """Kurz fahren, um das Fenster zu erkennen. Der Shelly stoppt selbst."""
         await self._command(self.get(bid), "Cover.Open" if direction == "open" else "Cover.Close", {"duration": seconds})
 
-    async def measure(self, bid, direction):
+    async def measure(self, bid, direction, learn=True):
         """Faehrt fuer die Zeitmessung bis zum Anschlag, unabhaengig von der bisherigen Fahrzeit."""
         if direction not in ("open", "close"):
             raise ValueError("Unbekannte Richtung")
@@ -390,6 +408,9 @@ class Manager:
             self.store.save()
             await sh.rpc("Cover.Stop", {"id": 0})
             await sh.set_times(MEASURE_MAX / 1.1, MEASURE_MAX / 1.1)
+            if learn:  # eine alte Grenze darf die neue Messung nicht anhalten
+                await sh.set_guard(False)
+            r.peak = 0
             await sh.rpc(f"Cover.{direction.capitalize()}", {"id": 0})
             r.measure = (direction, time.monotonic(), None)
             self._apply(b, r, await sh.rpc("Cover.GetStatus", {"id": 0}))
@@ -404,7 +425,7 @@ class Manager:
             raise ValueError("noch nicht als Rollladen eingerichtet")
         if r.calibrated:
             return await self.move(bid, "open")
-        await self.measure(bid, "open")
+        await self.measure(bid, "open", learn=False)
         r.measure = None
 
     async def measured(self, bid):
@@ -414,6 +435,9 @@ class Manager:
         if not m or (m[2] or now) - m[1] > MEASURE_MAX - 5:
             r.measure = None
             raise ValueError("Die Fahrt wurde vorzeitig beendet. Bitte noch einmal messen")
+        if r.peak >= GUARD_MIN:
+            b = self.get(bid)
+            b["power"], b["sync"] = (b.get("power") or {}) | {m[0]: round(r.peak, 1)}, True
         await self._command(self.get(bid), "Cover.Stop")
         r.pos = 100.0 if m[0] == "open" else 0.0
         self.get(bid)["pos"] = round(r.pos)
@@ -1115,6 +1139,7 @@ class Manager:
                     raise ShellyError("Einmessen fehlgeschlagen: " +
                                       (", ".join(st.get("errors", [])) or "Endlagen nicht erkannt"))
                 self._apply(b, self.rt[bid], st)
+                await sh.set_guard(True)  # die Grenze hat der Shelly beim Einmessen selbst bestimmt
                 return self.say("Eingemessen, die Position ist jetzt genau")
             await asyncio.sleep(1)
         raise ShellyError("Einmessen dauert zu lange")
@@ -1315,6 +1340,8 @@ class Manager:
             r = self.rt[b["id"]]
             if r.online is False or r.error:
                 out.add(("offline:" if r.online is False else "fehler:") + b["id"])
+            elif r.jam:
+                out.add("klemmt:" + b["id"])
         if self.net.get("ssid") and not self.net["wlan"] and not self.net["lan"]:
             out.add("internet")
         for name, info in (("main", self.main_info), ("repeater", self.repeater() and self.repeater_info)):

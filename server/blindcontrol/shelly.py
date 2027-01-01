@@ -80,6 +80,11 @@ class Shelly:
             "maxtime_open": round(min(up * 1.1, 300), 1),
             "maxtime_close": round(min(down * 1.1, 300), 1)}})
 
+    async def set_guard(self, on, watts=None):
+        """Klemmschutz: Zieht der Motor mehr als watts, haelt der Shelly selbst an. Die erste Sekunde (Anlaufstrom) zaehlt nicht."""
+        c = {"enable": on, "direction": "both", "action": "stop", "holdoff": 1}
+        await self.rpc("Cover.SetConfig", {"id": 0, "config": {"obstruction_detection": c | ({"power_thr": watts} if watts else {})}})
+
     async def wifi(self):
         return (await self.rpc("WiFi.GetConfig")).get("sta") or {}
 

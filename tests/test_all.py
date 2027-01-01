@@ -352,7 +352,7 @@ async def test_calibrate(world):
     b = m.add("A", "127.0.8.4")
     await until(lambda: m.rt[b["id"]].online)
     j = await job(m, c, f"blinds/{b['id']}/calibrate")
-    assert not j["error"]
+    assert not j["error"] and dev["127.0.8.4"].cfg["obstruction_detection"]["enable"]
     await c.post(f"/api/blinds/{b['id']}/position", json={"pos": 90})
     await until(lambda: m.rt[b["id"]].pos == 90)
 
@@ -578,7 +578,9 @@ def test_sun_times(monkeypatch):
     assert sun_times(date(2026, 6, 21), 75, 20) == (None, None)
 
 
-async def test_sun_schedule(world):
+async def test_sun_schedule(world, monkeypatch):
+    monkeypatch.setenv("TZ", "Europe/Vienna")
+    time.tzset()
     m, c, dev = world
     b = m.add("A", "127.0.8.2")
     plan = {"when": "sunset", "offset": 30, "days": list(range(7)), "all": True, "pos": 0}
@@ -679,6 +681,47 @@ async def test_measure_times(world):
     await c.post(url + "stop", json={})
     assert (await c.post(url + "measured", json={})).status == 400
     await until(lambda: d.cfg["maxtime_open"] == 4.4)
+
+
+async def test_jam(world):
+    """Die Leistung beim Messen ergibt die Grenze. Klemmt der Motor, haelt der Shelly an und die App sagt es."""
+    m, c, dev = world
+    d = dev["127.0.8.2"]
+    b = m.add("A", d.ip, 9, 9)
+    r, url = m.rt[b["id"]], f"/api/blinds/{b['id']}/"
+    await until(lambda: r.online and not b.get("sync"))
+    assert not d.cfg["obstruction_detection"]["enable"] and m.snapshot()["blinds"][0]["guard"] is None
+    for way in ("close", "open"):
+        assert (await c.post(url + "measure", json={"dir": way})).status == 200
+        await until(lambda: d.real == (0 if way == "close" else 100))
+        assert (await c.post(url + "measured", json={})).status == 200
+    await until(lambda: not b["sync"])
+    g = d.cfg["obstruction_detection"]
+    assert g["enable"] and g["power_thr"] == d.watts * 1.25 == m.snapshot()["blinds"][0]["guard"] and g["action"] == "stop"
+    assert Store(os.path.dirname(m.store.path)).blinds[0]["power"] == {"close": d.watts, "open": d.watts}
+    await c.post(url + "close", json={})  # normale Fahrt: kein Fehlalarm
+    await until(lambda: d.real == 0 and r.state == "stopped")
+    assert not r.jam
+    d.stuck = True
+    await c.post(url + "open", json={})
+    await until(lambda: r.jam, 5)
+    assert d.state == r.state == "stopped" and d.real == 0 and r.pos < 70 and m.faults() >= {"klemmt:" + b["id"]}
+    d.stuck = False
+    await c.post(url + "open", json={})
+    await until(lambda: d.real == 100 and r.state == "stopped")
+    assert not r.jam
+    # Beim neuen Messen darf die alte Grenze nicht stoeren, danach gilt die neue
+    d.watts = 200.0
+    for way in ("close", "open"):
+        await c.post(url + "measure", json={"dir": way})
+        await until(lambda: d.real == (0 if way == "close" else 100))
+        await c.post(url + "measured", json={})
+    await until(lambda: not b["sync"])
+    assert d.cfg["obstruction_detection"]["power_thr"] == 250 and not r.jam
+    # Nach einem Werksreset kommt der Klemmschutz mit den Fahrzeiten zurueck
+    d.profile, d.cfg["obstruction_detection"] = "switch", {"enable": False, "holdoff": 1, "power_thr": 1000}
+    await until(lambda: d.profile == "cover" and d.cfg["obstruction_detection"]["enable"] and not b["sync"])
+    assert d.cfg["obstruction_detection"]["power_thr"] == 250
 
 
 def test_window_sun(monkeypatch):
@@ -902,6 +945,7 @@ async def test_backup_and_restore(world, tmp_path):
     import zipfile
     m, c, dev = world
     a, b = m.add("Küche", "127.0.8.2", 21, 19), m.add("Bad", "127.0.8.4", 11, 9)
+    a["power"] = {"close": 98.5, "open": 130.0}
     await c.put("/api/location", json=VIENNA)
     await c.put("/api/screen", json={"mode": "photos", "after": 10})
     plan = {"when": "sunset", "offset": 30, "days": [0], "all": False, "blinds": [b["id"]], "pos": 0}
@@ -922,8 +966,8 @@ async def test_backup_and_restore(world, tmp_path):
     assert await upload(m, c, data) == 200
     assert not m.job["error"], m.job
     now = m.store.dump()
-    assert [(x["id"], x["name"], x["ip"], x["up"], x["down"], x["facing"]) for x in now["blinds"]] == \
-           [(x["id"], x["name"], x["ip"], x["up"], x["down"], x["facing"]) for x in before["blinds"]]
+    assert [(x["id"], x["name"], x["ip"], x["up"], x["down"], x["facing"], x.get("power")) for x in now["blinds"]] == \
+           [(x["id"], x["name"], x["ip"], x["up"], x["down"], x["facing"], x.get("power")) for x in before["blinds"]]
     assert now["schedules"] == before["schedules"] and now["settings"] == before["settings"]
     assert m.photos.names() == before["photos"] and open(m.photos.path(before["photos"][0]), "rb").read() == pic
     await until(lambda: m.rt[b["id"]].online)
