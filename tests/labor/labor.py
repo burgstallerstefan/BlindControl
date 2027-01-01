@@ -250,6 +250,7 @@ class Machine:
         self.on, self.stick, self.proc, self.task, self.note, self.source, self.at = False, False, None, None, "Aus", "", 0
         self.radio = Pi(air, self.hw, self.dir + "/funk")
         self.radio_task, self.touch_lock, self.touch_id, self.freezable, self.load = None, asyncio.Lock(), 0, False, ""
+        self.power_lock = asyncio.Lock()
         if not os.path.exists(self.card):
             self.empty_card()
         if not os.path.exists(self.stick_img):
@@ -396,15 +397,16 @@ class Machine:
         await self.monitor(f"set_link lan0 {'on' if lab.cable else 'off'}")
 
     async def power(self, on):
-        if on and not self.on:
-            self.on = True
-            self.radio_task = self.radio_task or asyncio.create_task(self.radio.run())
-            self.task = asyncio.create_task(self.run())
-        elif not on and self.on:
-            self.on = False
-            if self.proc:
-                self.proc.kill()
-            await self.task
+        async with self.power_lock:     # schnell aus und wieder an: erst ganz aus, sonst liefe er doppelt
+            if on and not self.on:
+                self.on = True
+                self.radio_task = self.radio_task or asyncio.create_task(self.radio.run())
+                self.task = asyncio.create_task(self.run())
+            elif not on and self.on:
+                self.on = False
+                if self.proc:
+                    self.proc.kill()
+                await self.task
 
     async def plug(self, on):
         self.stick = on
