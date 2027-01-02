@@ -53,6 +53,7 @@ function dialog(title, content, buttons) {
   form.replaceChildren(el("h2", { tabIndex: -1, autofocus: true }, title), ...content,
     el("div", { class: "end" }, el("button", { type: "button", onclick: () => dlg.close() }, "Abbrechen"), ...buttons));
   if (!dlg.open) dlg.showModal();
+  dlg.scrollTop = 0; // der vorige Dialog war vielleicht weiter unten
 }
 form.addEventListener("submit", e => { e.preventDefault(); $(".primary", form)?.click(); });
 // Das Ereignis kommt verzoegert: Ist inzwischen der naechste Dialog offen, darf er nicht geleert werden
@@ -431,7 +432,7 @@ function status(b) {
   if (b.state === "closing") return "Fährt runter";
   if (b.state === "calibrating") return "Misst sich ein";
   if (b.jam) return "Motor klemmt";
-  return b.pos == null ? "Position unbekannt" : b.pos >= 99 ? "Offen" : b.pos <= 1 ? "Geschlossen" : "Teilweise offen";
+  return b.pos == null ? (b.calibrated || b.manual ? "Position unbekannt" : "Bitte einmessen") : b.pos >= 99 ? "Offen" : b.pos <= 1 ? "Geschlossen" : "Teilweise offen";
 }
 function render() {
   if (!S) return;
@@ -536,11 +537,13 @@ const facingText = f => FACING.find(x => x[0] === f)?.[1];
 // Kurz dazugesetzt, damit zwei Fenster gleich heissen duerfen; steht sie schon im Namen, nicht doppelt
 const dirOf = b => { const d = facingText(b.facing)?.slice(0, -2); return d && !b.name.toLowerCase().split(/[\s-]+/).includes(d.toLowerCase()) ? d : ""; };
 const label = b => dirOf(b) ? `${b.name} ${dirOf(b)}` : b.name;
+/* Angeordnet wie auf der Windrose, Norden oben */
+const compass = sel => { const c = chips([315, 0, 45, 270, null, 90, 225, 180, 135].map(d => [d, d == null ? "Egal" : facingText(d)]), sel, true); c.classList.add("compass"); return c; };
 /* Himmelsrichtung eines Fensters; get() liefert Grad oder null */
 function facingField(b) {
   const sel = new Set([b.facing ?? null]);
   return [[el("h3", {}, "Wohin schaut das Fenster?"), el("p", { class: "muted" }, b.sun?.length ? `Heute scheint die Sonne hier ${b.sun.map(x => x.replace("–", " bis ")).join(" und ")}.` : "Für Zeitpläne nach Himmelsrichtung oder Sonnenstand. Kompass am Handy: vom Zimmer aus nach draußen halten."),
-    chips([[null, "Egal"], ...FACING], sel, true)], () => [...sel][0]];
+    compass(sel)], () => [...sel][0]];
 }
 const SUN = { sunrise: "Sonnenaufgang", sunset: "Sonnenuntergang" };
 const sunText = (w, o) => o ? `${Math.abs(o)} Min. ${o < 0 ? "vor" : "nach"} ${SUN[w]}` : `bei ${SUN[w]}`;
@@ -782,19 +785,11 @@ $("#file").onchange = async e => {
   if (r) toast(`${r.added} übernommen` + (r.skipped.length ? `, ${r.skipped.length} übersprungen (${r.skipped[0]})` : ""));
 };
 
-function blindForm(title, b, extra, onsave) {
-  const [f1, name] = field("Name", { value: b.name || "", placeholder: "z. B. Küche", maxLength: 40 });
-  const [f2, up] = field("Fahrzeit hoch (Sekunden)", { value: b.up ?? "", inputMode: "decimal", placeholder: "30" });
-  const [f3, down] = field("Fahrzeit runter (Sekunden)", { value: b.down ?? "", inputMode: "decimal", placeholder: "30" });
-  const [ff, facing] = facingField(b);
-  dialog(title, [f1, el("div", { class: "two" }, f2, f3), ...ff, ...extra],
-    [el("button", { type: "button", class: "primary", onclick: async () => { if (await onsave({ name: name.value, up: secs(up), down: secs(down), facing: facing() })) dlg.close(); } }, "Speichern")]);
-}
 function testButtons(ip) {
   const t = d => () => toast("Moment …") || api("POST", "setup/test", { ip, dir: d }).then(r => r && toast("Fährt 1,5 Sekunden"));
   return [el("button", { type: "button", onclick: t("open") }, "Kurz hoch"), el("button", { type: "button", onclick: t("close") }, "Kurz runter")];
 }
-/* Neuer Rollladen: kurz fahren, benennen, Zeiten messen */
+/* Neuer Rollladen: kurz fahren, benennen, einmessen */
 let awaiting = false;
 const adopted = r => S.blinds.find(b => r.home ? b.mac === r.mac : b.ip === r.ip);
 function manyDialog(list) { // im Heimnetz ist nichts vorausgewaehlt, dort haengt vielleicht auch eine Lueftung
@@ -819,8 +814,9 @@ function whichWindow(b) {
   };
   dialog("Welches Fenster ist das?", [el("p", {}, "Lass den Rollladen kurz fahren und schau, welcher sich bewegt."),
     el("div", { class: "chips" }, ...testButtons(b.ip).reverse(), el("button", { type: "button", onclick: async () => { if (await api("POST", `blinds/${b.id}/invert`, {})) toast("Richtung getauscht"); } }, "Fährt verkehrt herum")), f, ...ff],
-    [el("button", { type: "button", onclick: async () => { if (await save()) dlg.close(); } }, "Zeiten später"),
-     el("button", { type: "button", class: "primary", onclick: async () => { if (await save()) measureDialog({ ...b, name: name.value.trim() }); } }, "Zeiten messen")]);
+    [el("button", { type: "button", onclick: async () => { if (await save()) dlg.close(); } }, "Später"),
+     el("button", { type: "button", onclick: async () => { if (await save()) manualDialog({ ...b, name: name.value.trim(), facing: facing() }); } }, "Ohne Endschalter"),
+     el("button", { type: "button", class: "primary", onclick: async () => { if (await save()) calibrateBlind({ ...b, name: name.value.trim(), facing: facing() }); } }, "Einmessen")]);
 }
 function measureDialog(b) {
   const STEPS = [["open", "Zuerst ganz nach oben", "Damit die Messung am Anschlag beginnt."], ["close", "Jetzt nach unten", "Die Zeit läuft mit."], ["open", "Und wieder nach oben", "Die Zeit läuft mit."]];
@@ -880,6 +876,8 @@ function renderSetup() {
   $("#job").hidden = (!j.text && !j.error) || (j.kind.startsWith("internet") && !!netBox?.isConnected);
   $("#job").classList.toggle("err", !!j.error); $("#job .spin").hidden = !j.running;
   $("#job-text").textContent = j.error || j.text;
+  const noEnd = j.kind === "calibrate" && j.error && S.blinds.find(x => x.id === j.blind && !x.calibrated);
+  $("#job-manual").hidden = !noEnd; $("#job-manual").onclick = () => manualDialog(noEnd);
   for (const b of ["#do-add", "#do-net", "#do-pass", "#usb-save", "#usb-load", "#usb-report", "#usb-start"]) $(b).disabled = j.running;
   $("#usb-start").hidden = !/3 Model B Rev/.test(S.system.main?.model || "");  // der 3B+ kann es ab Werk
   $("#pass-warn").hidden = S.password_changed;
@@ -907,8 +905,8 @@ function renderSetup() {
       el("div", { class: "acts" }, mine && r.home ? el("button", { class: "primary", onclick: () => api("POST", "setup/home-move", { ip: r.ip, mac: r.mac, name: "" }) }, "Zurückholen") : mine ? el("button", { disabled: true }, "Angelegt") :
         el("button", { class: "primary", onclick: () => r.home ? confirmBox("Steuert er einen Rollladen?", `„${r.name || r.model || "Shelly"}“ (${r.ip}) wird auf Rollladen umgestellt und wechselt vom Heimnetz zum Hotspot. Steuert er etwas anderes, zum Beispiel eine Lüftung, bitte abbrechen.`, "Ja, übernehmen", async () => { if (await api("POST", "setup/home-move", { ip: r.ip, mac: r.mac, name: r.name || "" })) awaiting = true; }) : r.profile === "cover" ? adopt(r) : confirmBox("Steuert er einen Rollladen?", `„${r.name || r.model || "Shelly"}“ (${r.ip}) wird jetzt auf Rollladen umgestellt. Erst danach kannst du ihn fahren. Steuert er etwas anderes, zum Beispiel eine Lüftung, bitte abbrechen.`, "Ja, umstellen", () => adopt(r)) }, "Anlegen")));
   })); }
-  if (changed("manage", S.blinds.map(b => [b.id, b.name, b.ip, b.up, b.down, b.facing, b.sun, b.calibrated, b.online, b.profile, b.error, b.jam, b.guard]))) $("#manage").replaceChildren(...(S.blinds.length ? S.blinds.map(b =>
-    choice(b.name, `${b.ip}, ${b.online === false || b.error || b.jam ? status(b) : b.calibrated ? "eingemessen" : `hoch ${b.up} s, runter ${b.down} s, ${b.guard ? `Klemmschutz ab ${b.guard} W` : "ohne Klemmschutz"}`}${b.facing != null ? ", " + facingText(b.facing) : ""}`, () => editDialog(b))) : [el("p", { class: "item muted" }, "Noch keine angelegt.")]));
+  if (changed("manage", S.blinds.map(b => [b.id, b.name, b.ip, b.up, b.down, b.facing, b.sun, b.calibrated, b.manual, b.online, b.profile, b.error, b.jam, b.guard]))) $("#manage").replaceChildren(...(S.blinds.length ? S.blinds.map(b =>
+    choice(b.name, `${b.ip}, ${b.online === false || b.error || b.jam ? status(b) : b.calibrated ? "eingemessen" : b.manual ? `hoch ${b.up} s, runter ${b.down} s, ${b.guard ? `Klemmschutz ab ${b.guard} W` : "ohne Klemmschutz"}` : "noch nicht eingemessen"}${b.facing != null ? ", " + facingText(b.facing) : ""}`, () => editDialog(b))) : [el("p", { class: "item muted" }, "Noch keine angelegt.")]));
 }
 function timesDialog(b, up, down) {
   const others = S.blinds.filter(o => o.id !== b.id), sel = new Set(), box = chips(others.map(o => [o.id, `${label(o)} (${o.up}/${o.down} s)`]), sel);
@@ -919,19 +917,59 @@ function timesDialog(b, up, down) {
        if (await api("PUT", "times", { blinds: [b.id, ...sel], up, down })) { dlg.close(); toast("Fahrzeiten übernommen"); }
      } }, "Übernehmen")]);
 }
-function editDialog(b) {
+/* Art der Wandtaster, gezeigt wird immer, was im Shelly gerade eingestellt ist */
+const BUTTONS = [["taster", "Zwei Taster", "Federn zurück, auch als Kipptaster. Drücken fährt, nochmal drücken stoppt."],
+  ["schalter", "Zwei Schalter", "Rasten ein. Der Rollladen fährt, solange eingeschaltet ist. Auch für Taster, die man gedrückt halten soll."],
+  ["ein", "Ein Taster", "Jeder Druck macht das Nächste: auf, stopp, zu, stopp."],
+  ["aus", "Ohne Wandtaster", "Die Eingänge haben keine Wirkung. Fällt der Repeater aus, lässt sich der Rollladen dann nicht bedienen."]];
+async function buttonsDialog(b) {
+  const now = await api("GET", `blinds/${b.id}/buttons`); if (!now) return;
+  const kind = new Set(now.kind ? [now.kind] : []), swap = new Set([now.swap]), wires = el("div");
+  const rows = BUTTONS.map(([k, t, sub]) => el("button", { type: "button", class: "item", role: "radio", onclick: () => { kind.clear(); kind.add(k); draw(); } }, el("span", {}, el("b", {}, t), el("small", {}, sub)), el("i", { class: "radio" })));
+  const draw = () => {
+    const k = [...kind][0];
+    rows.forEach((r, i) => r.setAttribute("aria-checked", String(BUTTONS[i][0] === k)));
+    wires.hidden = !k || k === "aus";
+    wires.replaceChildren(el("h3", {}, "Anschluss am Shelly"), chips(k === "ein" ? [[false, "Taster an S1"], [true, "Taster an S2"]] : [[false, "S1 hoch, S2 runter"], [true, "S1 runter, S2 hoch"]], swap, true));
+  };
+  draw();
+  dialog(`${label(b)}: Wandtaster`, [!now.kind && el("p", { class: "muted" }, "Im Shelly ist gerade etwas anderes eingestellt."), el("div", { class: "group", role: "radiogroup" }, ...rows), wires, el("p", { class: "muted" }, "Nach dem Speichern am Wandtaster ausprobieren.")].filter(Boolean),
+    [el("button", { type: "button", class: "primary", onclick: async () => {
+      if (!kind.size) return toast("Bitte eine Art wählen");
+      if (await api("PUT", `blinds/${b.id}/buttons`, { kind: [...kind][0], swap: [...swap][0] })) { dlg.close(); toast("Gespeichert"); }
+    } }, "Speichern")]);
+}
+/* Der Normalfall: Der Shelly misst sich selbst ein und kennt danach Position, Zeiten und Klemmgrenze */
+const calibrateBlind = b => confirmBox("Einmessen", `„${label(b)}“ fährt ganz auf und zu, der Shelly erkennt dabei die Endschalter selbst. Bitte nur starten, wenn nichts im Weg ist.`, "Starten", () => { show("setup"); $("#page").scrollTo(0, 0); api("POST", `blinds/${b.id}/calibrate`, {}); });
+/* Ausweichweg, den man bewusst waehlt: Erst mit gespeicherten Zeiten rechnet Arx die Position selbst */
+function manualDialog(b) {
   const x = (t, c, f) => el("button", { type: "button", class: c, onclick: f }, t);
-  blindForm(b.name, b, [el("div", { class: "chips" }, ...testButtons(b.ip),
-    b.profile === "cover" && !b.calibrated && x("Zeiten messen", "", () => measureDialog(b)),
-    b.profile === "cover" && x("Automatisch einmessen", "", () => confirmBox("Einmessen", `„${label(b)}“ fährt einmal ganz auf und zu. Danach kennt der Shelly die genaue Position. Der Motor braucht dafür Endschalter.`, "Starten", () => api("POST", `blinds/${b.id}/calibrate`, {}))),
-    b.profile === "cover" && x("Richtung tauschen", "", async () => { if (await api("POST", `blinds/${b.id}/invert`, {})) toast("Richtung getauscht"); }),
-    S.blinds.length > 1 && x("Zeiten übernehmen …", "", () => {
-      const [up, down] = [...form.querySelectorAll("input[inputmode=decimal]")].map(secs);
-      if (!up || !down) return toast("Bitte zuerst beide Fahrzeiten eingeben");
-      timesDialog(b, up, down);
-    }),
-    x("Löschen", "danger", () => confirmBox("Löschen", `„${label(b)}“ aus der Liste entfernen? Am Shelly selbst ändert sich nichts.`, "Löschen", () => api("DELETE", "blinds/" + b.id))))],
-    d => api("PATCH", "blinds/" + b.id, d));
+  const [f2, up] = field("Hoch (Sekunden)", { value: b.manual ? b.up : "", inputMode: "decimal", placeholder: "30" });
+  const [f3, down] = field("Runter (Sekunden)", { value: b.manual ? b.down : "", inputMode: "decimal", placeholder: "30" });
+  const both = fn => () => secs(up) && secs(down) ? fn(secs(up), secs(down)) : toast("Bitte zuerst beide Fahrzeiten eingeben");
+  dialog(`${label(b)}: Motor ohne Endschalter`, [el("p", {}, "Nur wählen, wenn das Einmessen nicht klappt. Arx rechnet die Position dann aus den Fahrzeiten, das ist ungenauer."),
+    el("div", { class: "group" }, choice("Zeiten messen", "Der Rollladen fährt, du tippst am Anschlag. Schaltet auch den Klemmschutz ein.", () => measureDialog(b))),
+    el("h3", {}, "Oder Fahrzeiten eintragen"), el("div", { class: "two" }, f2, f3),
+    S.blinds.length > 1 && el("div", { class: "chips" }, x("Auch für andere Fenster …", "", both((u, d) => timesDialog(b, u, d))))].filter(Boolean),
+    [x("Speichern", "primary", both(async (u, d) => { if (await api("PUT", "times", { blinds: [b.id], up: u, down: d })) { dlg.close(); toast("Gespeichert"); } }))]);
+}
+function editDialog(b) {
+  const cover = b.profile === "cover", group = (...c) => el("div", { class: "group" }, ...c.filter(Boolean));
+  const [f1, name] = field("Name", { value: b.name || "", placeholder: "z. B. Küche", maxLength: 40 });
+  const [ff, facing] = facingField(b);
+  const save = () => api("PATCH", "blinds/" + b.id, { name: name.value, facing: facing() });
+  // Wer von hier weitergeht, verliert nicht, was er gerade eingegeben hat
+  const then = fn => async () => { if ((name.value === b.name && facing() === (b.facing ?? null)) || await save()) fn({ ...b, name: name.value.trim(), facing: facing() }); };
+  dialog(b.name, [f1, ...ff,
+    cover && el("h3", {}, "Position und Klemmschutz"),
+    cover && group(choice(b.calibrated ? "Neu einmessen" : "Einmessen", b.calibrated ? "Eingemessen, der Shelly kennt Position, Zeiten und Klemmgrenze" : "Der Rollladen fährt einmal ganz auf und zu, der Rest geht von selbst", then(calibrateBlind)),
+      !b.calibrated && choice("Motor ohne Endschalter", b.manual ? `Gewählt: hoch ${b.up} s, runter ${b.down} s, ${b.guard ? `Klemmschutz ab ${b.guard} W` : "ohne Klemmschutz"}` : "Nur wenn das Einmessen nicht klappt", then(manualDialog))),
+    el("h3", {}, "Motor und Wandtaster"),
+    el("div", { class: "chips" }, ...testButtons(b.ip)),
+    cover && group(choice("Richtung tauschen", "Wenn der Rollladen verkehrt herum fährt", async () => { if (await api("POST", `blinds/${b.id}/invert`, {})) toast("Richtung getauscht"); }),
+      choice("Wandtaster", "Art der Taster und Anschluss am Shelly", then(buttonsDialog))),
+    group(el("button", { type: "button", class: "item danger", onclick: () => confirmBox("Löschen", `„${label(b)}“ aus der Liste entfernen? Am Shelly selbst ändert sich nichts.`, "Löschen", () => api("DELETE", "blinds/" + b.id)) }, el("span", {}, el("b", {}, "Rollladen löschen"))))].filter(Boolean),
+    [el("button", { type: "button", class: "primary", onclick: async () => { if (await save()) dlg.close(); } }, "Speichern")]);
 }
 
 /* ---------- Live-Verbindung ---------- */

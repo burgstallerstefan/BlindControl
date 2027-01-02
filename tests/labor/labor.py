@@ -205,9 +205,9 @@ class Shelly(SimShelly):
         return out
 
     def press(self, what):
-        """Wandtaster"""
+        """Wandtaster: Hoch haengt an S1, runter an S2"""
         if self.power and self.profile == "cover":
-            self.rpc("Cover.Stop" if self.state in ("opening", "closing") else f"Cover.{what}", {})
+            super().press(0 if what == "Open" else 1)
         elif self.power:
             self.outputs = [False, False]
             self.rpc("Switch.Set", {"id": 0 if what == "Open" else 1, "on": True})
@@ -291,6 +291,9 @@ class Machine:
             code = x + "/arx-labor/code"
             shutil.copytree(HERE + "/../../server", code + "/server", ignore=shutil.ignore_patterns("__pycache__"))
             sh(["bash", HERE + "/../../image/programme.sh", code])
+            import stories
+            with open(code + "/server/web/stand.txt", "w") as f:    # daran erkennen die Stories, welcher Code wirklich laeuft
+                f.write(stories.code())
             units.append("arx-labor-code")
         with open(x + "/scripts/init-bottom/arx-labor", "w") as f:
             f.write("#!/bin/sh\n[ \"$1\" = prereqs ] && exit 0\nmkdir -p /run/systemd /run/arx-labor\ncp -r /arx-labor/system /run/systemd/\ncp -r /arx-labor/*.py /arx-labor/code /run/arx-labor/ 2>/dev/null\n"
@@ -437,7 +440,7 @@ class Lab:
         self.shellys, Shelly.nr = [], 0
 
     def view(self):
-        return {"cable": self.cable, "home": {"net": self.home.net, "on": self.home.on, "ssid": HOME_SSID, "pass": HOME_PASS, "main": self.home.lease(self.pis["main"].hw)},
+        return {"page": os.path.getmtime(HERE + "/labor.html"), "cable": self.cable, "home": {"net": self.home.net, "on": self.home.on, "ssid": HOME_SSID, "pass": HOME_PASS, "main": self.home.lease(self.pis["main"].hw)},
                 "pis": [p.view() for p in self.pis.values()], "shellys": [s.view() for s in self.shellys], "busy": self.busy, "own_code": self.own_code, "air": air.count,
                 "saved": os.path.exists(V + "/fertig/main.qcow2")}
 
@@ -603,7 +606,7 @@ async def main():
             return web.json_response({"error": repr(e)}, status=400)
         return web.json_response(lab.view())
     app = web.Application()
-    app.add_routes([web.get("/", lambda _: web.FileResponse(HERE + "/labor.html")), web.get("/state", lambda _: web.json_response(lab.view())),
+    app.add_routes([web.get("/", lambda _: web.FileResponse(HERE + "/labor.html", headers={"Cache-Control": "no-cache"})), web.get("/state", lambda _: web.json_response(lab.view())),
                     web.post("/do", act), web.get("/vnc/{pi}", vnc), web.static("/novnc", "/usr/share/novnc")])
     run = web.AppRunner(app, access_log=None)
     await run.setup()

@@ -5,7 +5,8 @@
 h1{font-size:20px;margin:0 0 12px}h2{font-size:16px;margin:0}section{background:var(--c);border-radius:14px;padding:14px;margin-bottom:14px}
 button{font:inherit;color:var(--t);background:var(--l);border:0;border-radius:10px;min-height:40px;padding:0 14px;cursor:pointer}button.on{background:var(--a);color:#0f1720}button:focus-visible{outline:2px solid var(--a);outline-offset:2px}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.m{color:var(--m)}.pis{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))}.pis section{margin:0}
-.screen{aspect-ratio:5/3;background:#000;border-radius:8px;overflow:hidden;margin:10px 0;position:relative}.screen>div{position:absolute;inset:0}.screen canvas{cursor:default!important}/* der Touchscreen versteckt den Zeiger, am PC soll man ihn sehen */
+.screen{aspect-ratio:5/3;background:#000;border-radius:8px;overflow:hidden;margin:10px 0;position:relative}.screen>div{position:absolute;inset:0}.screen canvas{cursor:none!important}/* statt des Mauszeigers zeichnet die Seite selbst einen, der ist immer zu sehen */
+#ptr{position:fixed;left:0;top:0;width:26px;height:26px;pointer-events:none;z-index:9;display:none}
 .sh{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));margin-top:12px}.s{background:var(--bg);border-radius:12px;padding:12px}.s.off{opacity:.55}
 .w{height:90px;border-radius:6px;background:linear-gradient(#7db8e8,#cfe6f5);overflow:hidden;margin:8px 0}.w i{display:block;height:100%;background:repeating-linear-gradient(#55636f 0 7px,#465460 7px 9px);transition:transform .5s linear}
 .s .row button{padding:0 10px;flex:1}.s small{display:block;min-height:2.9em}.bad{color:var(--bad)}a{color:var(--a)}
@@ -29,7 +30,16 @@ function screen(p) {
   if (p.secs > 1 && !c.rfb) { c.rfb = new RFB(c.scr.firstChild, `ws://${location.host}/vnc/${p.name}`); c.rfb.scaleViewport = true; c.rfb.viewOnly = watch; c.rfb.addEventListener("disconnect", () => { c.rfb = null; c.scr.replaceChildren(el("div")); }); }
 }
 const put = (box, kids) => { const k = kids.map(x => x.textContent + x.className).join("|"); if (box.dataset.k !== k) { box.dataset.k = k; box.replaceChildren(...kids); } };
+/* Mauszeiger ueber den Bildschirmen der Pis */
+const ptr = el("div", { id: "ptr", innerHTML: '<svg viewBox="0 0 24 24"><path d="M2 1v18l5-4.500 3 7 3.500-1.500-3-6.800H17z" fill="#fff" stroke="#000" stroke-width="1.500"/></svg>' });
+document.body.append(ptr);
+const point = e => { const on = e.pointerType !== "touch" && e.target.closest?.(".screen"); ptr.style.display = on ? "block" : "none"; if (on) ptr.style.transform = `translate(${e.clientX - 2}px,${e.clientY - 1}px)`; };
+for (const t of ["pointermove", "pointerdown", "pointerover"]) addEventListener(t, point, true);
+document.addEventListener("pointerleave", () => ptr.style.display = "none");
+let page;
 function draw(s) {
+  if (page && page !== s.page) return location.reload();   // neue Fassung dieser Seite
+  page = s.page;
   for (const p of s.pis) {
     if (!pis[p.name]) { const c = pis[p.name] = { note: el("span", { className: "m" }), scr: el("div", { className: "screen" }, el("div")), row: el("div", { className: "row" }) }; $("#pis").append(el("section", {}, el("div", { className: "row" }, el("h2", { textContent: p.title }), c.note), c.scr, c.row)); }
     const c = pis[p.name]; c.note.textContent = p.note + (p.from ? ` von ${p.from}, ${p.secs} s` : "");

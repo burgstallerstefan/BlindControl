@@ -38,7 +38,8 @@ def clean_facing(value):
 
 def new_blind(name, ip, up=None, down=None, mac=""):
     return {"id": uuid.uuid4().hex[:8], "name": str(name or "").strip()[:40],
-            "ip": ip, "mac": mac, "up": clean_time(up), "down": clean_time(down), "pos": None, "sync": True, "facing": None}
+            "ip": ip, "mac": mac, "up": clean_time(up), "down": clean_time(down), "pos": None, "sync": True, "facing": None,
+            "manual": bool(up or down)}  # Motor ohne Endschalter: Position aus von Hand gemessenen Zeiten
 
 
 def parse_import(data):

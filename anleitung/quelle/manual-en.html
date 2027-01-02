@@ -129,17 +129,27 @@ svg text { font-family: Inter, sans-serif; text-anchor: middle; fill: #17232b; }
 <ol><li>Tap <b>Einrichten</b> (set up) or <b>Anlegen</b> (add) next to the Shelly found. It is changed to shutter mode first.</li>
 <li>Tap <b>Kurz runter</b> (briefly down) to identify the shutter. If it moves up, choose <b>Fährt verkehrt herum</b> (runs the wrong way).</li>
 <li>Enter a name and choose the direction the window faces. On a phone the compass helps.</li>
-<li>Start <b>Zeiten messen</b> (measure times): the shutter moves all the way up, down and up again. Tap each time it reaches the end position. Arx calculates the position from these times and also learns the limit for the jam protection.</li>
+<li>Tap <b>Einmessen</b> (calibrate): the shutter moves fully open and closed, and the Shelly finds the end positions itself. It then knows the exact position and the limit for the jam protection.</li>
 <li>Test up, down and stop in the app and at the wall switch.</li></ol>
-<figure><img src="bilder/11-74.png"><figcaption>Identify, name and measure the window</figcaption></figure>
+<figure><img src="bilder/11-74.png"><figcaption>Identify, name and calibrate the window</figcaption></figure>
+<h2>Motor without limit switches</h2>
+<p>Only if calibration fails: choose <b>Ohne Endschalter</b> or, later in the settings, <b>Motor ohne Endschalter</b>, then <b>Zeiten messen</b> (measure times). The shutter moves up, down and up again. Tap each time it reaches the end position. Arx then calculates the position from these times, which is less accurate. <b>Auch für andere Fenster</b> copies the times to other windows, but not the jam protection.</p>
+<h2>Type of wall switch</h2>
+<p>Nothing needs to be set as long as the wall switches work as wanted. Otherwise open the shutter in the settings, tap <b>Wandtaster</b> (wall switches) and choose:</p>
+<table><tr><th>Choice</th><th>Use</th></tr>
+<tr><td>Zwei Taster<br>(two push buttons)</td><td>Spring back, also as a rocker. Press to move, press again to stop.</td></tr>
+<tr><td>Zwei Schalter<br>(two switches)</td><td>Stay in position. The shutter moves while switched on. Also for buttons that should be held down.</td></tr>
+<tr><td>Ein Taster<br>(one push button)</td><td>Each press does the next step: open, stop, close, stop.</td></tr>
+<tr><td>Ohne Wandtaster<br>(no wall switch)</td><td>The inputs have no effect. If the repeater fails, the shutter cannot be operated.</td></tr></table>
+<p>Below that, choose which input (S1 or S2) is up and which is down. Then try it at the wall switch.</p>
 <h2>Moving Shellys from the home network</h2>
 <p>The search changes nothing. Through the router the Main Pi reaches every device in the home network, including those in the attic. Shellys you take over are changed to shutter mode and then move to the hotspot. If a Shelly cannot reach the hotspot, it returns to the home network, provided it is in the same Wi-Fi as the Main Pi.</p>
 <figure><img src="bilder/12-77.png"><figcaption>Result of the search in the home network</figcaption></figure>
 <h2>Adding several at once</h2>
-<p><b>Alle anlegen</b> (add all) appears if more than one Shelly was found. Afterwards open each shutter in the list, name it and measure it.</p>
+<p><b>Alle anlegen</b> (add all) appears if more than one Shelly was found. Afterwards open each shutter in the list, name it and calibrate it.</p>
 <figure><img src="bilder/13-80.png"><figcaption>Select only devices that control a shutter</figcaption></figure>
 <div class="box"><b>Do not select Shellys that control something else,</b> such as ventilation or lights. They would be changed to shutter mode and leave the home network.</div>
-<p>For windows of the same size, the times can be copied with <b>Zeiten übernehmen</b> (copy times). The jam protection is not copied, each shutter must be measured for it. <b>Alle in Ausgangsposition</b> (all to start position) opens all shutters fully, for example before measuring.</p></section>
+<p><b>Alle in Ausgangsposition</b> (all to start position) opens all shutters fully.</p></section>
 
 <section><h1>5. Operation</h1>
 <figure><img src="bilder/14-83.png"><figcaption>Home screen</figcaption></figure>
@@ -147,7 +157,7 @@ svg text { font-family: Inter, sans-serif; text-anchor: middle; fill: #17232b; }
 <ul><li><b>Single shutter:</b> arrow up, stop or arrow down. Dragging in the window picture sets a position in between.</li>
 <li><b>All shutters:</b> buttons in the header. The motors start shortly after one another, stop acts on all immediately.</li>
 <li><b>Wall switches</b> keep working. The app shows the movement.</li>
-<li><b>Question mark instead of a percentage:</b> the position is unknown. Open or close the shutter fully once.</li></ul>
+<li><b>Bitte einmessen</b> (please calibrate): the position is not known yet. Calibrate the shutter in the settings.</li></ul>
 <h2>Messages</h2>
 <table><tr><th>Colour</th><th>Meaning</th></tr>
 <tr><td>Red</td><td>Fault, for example Shelly or repeater not reachable, or a jammed motor</td></tr>
@@ -155,9 +165,9 @@ svg text { font-family: Inter, sans-serif; text-anchor: middle; fill: #17232b; }
 <tr><td>Light grey</td><td>Information, for example an update in progress. Disappears on its own.</td></tr></table>
 <p>Tapping shows details and how to fix the problem. <b>Ausblenden</b> (hide) removes a message from the bar. It stays visible under <b>Einstellungen → Meldungen</b> (settings, messages) and can be brought back with <b>Alle wieder anzeigen</b> (show all again).</p>
 <h2>Jam protection</h2>
-<p>During <b>Zeiten messen</b> Arx learns how much power the motor needs at most. If it later draws clearly more, the Shelly stops it and the app reports <b>Motor klemmt</b> (motor jammed).</p>
+<p>During <b>Einmessen</b> the Shelly learns how much power the motor needs at most. If it later draws clearly more, the Shelly stops it and the app reports <b>Motor klemmt</b> (motor jammed).</p>
 <p>Check whether something is in the way or the shutter is frozen, then move it again. The message disappears with the next movement.</p>
-<p>The list in the settings shows for each shutter whether the jam protection (<b>Klemmschutz</b>) is active. If it says <b>ohne Klemmschutz</b> (without jam protection), run <b>Zeiten messen</b> once.</p>
+<p>The list in the settings shows for each shutter whether the jam protection (<b>Klemmschutz</b>) is active. <b>Eingemessen</b> (calibrated) includes it. Otherwise calibrate the shutter once.</p>
 <p><b>It protects the motor, not people or animals</b> (see the chapter Safety). It does not detect a torn strap.</p></section>
 
 <section><h1>6. Schedules and sun</h1>
@@ -260,12 +270,12 @@ svg text { font-family: Inter, sans-serif; text-anchor: middle; fill: #17232b; }
 <tr><td>Touchscreen shows “Die Steuerung startet” (starting) for a long time</td><td>Switch the Main Pi off and on. If that does not help, install again and restore the backup.</td></tr>
 <tr><td>One window is grey</td><td>The Shelly does not answer. Check its power supply, switch the circuit breaker off and on.</td></tr>
 <tr><td>All windows are grey</td><td>Check the repeater's power supply and both ends of the LAN cable. Switch the repeater off and on and wait two minutes.</td></tr>
-<tr><td>“Motor klemmt”<br>(motor jammed)</td><td>Check whether something is in the way or the shutter is frozen, then move it again. If it happens without a cause, repeat <b>Zeiten messen</b>.</td></tr>
+<tr><td>“Motor klemmt”<br>(motor jammed)</td><td>Check whether something is in the way or the shutter is frozen, then move it again. If it happens without a cause, calibrate again.</td></tr>
 <tr><td>Shelly is not found</td><td>Check power and Wi-Fi reception. If it is in the home Wi-Fi, use <b>Im Heimnetz suchen</b>. If another Wi-Fi is stored, reset the Shelly to factory settings and set it up as <b>Neuer Shelly</b>.</td></tr>
 <tr><td>“Der Repeater ist nicht verbunden” (not connected)</td><td>Check the LAN cable at both Pis and switch on the repeater. It needs up to two minutes after switching on.</td></tr>
 <tr><td>“Der Hotspot am Repeater läuft nicht” (not running)</td><td>Switch the repeater off and on. If the message stays, read the cause under <b>Raspberry Pis</b>. If the Wi-Fi chip is not found, replace the Raspberry Pi, the SD card can be reused.</td></tr>
-<tr><td>Shutter runs the wrong way</td><td>Open the window in the settings and choose <b>Fährt verkehrt herum</b>.</td></tr>
-<tr><td>Position is wrong</td><td>Open or close fully once. Otherwise repeat <b>Zeiten messen</b>.</td></tr>
+<tr><td>Shutter runs the wrong way</td><td>Open the window in the settings and choose <b>Richtung tauschen</b> (swap direction).</td></tr>
+<tr><td>Position is wrong</td><td>Open the window in the settings and choose <b>Neu einmessen</b> (calibrate again).</td></tr>
 <tr><td>arx-home.local not reachable</td><td>Connect the phone to the home Wi-Fi instead of the guest Wi-Fi, or use the IP address.</td></tr>
 <tr><td>Black border on the screen</td><td>Switch off “Overscan” on the monitor or choose “1:1”.</td></tr>
 <tr><td>USB stick is not detected</td><td>Connect the stick to the Main Pi. It must be formatted with FAT32 or exFAT.</td></tr></table>

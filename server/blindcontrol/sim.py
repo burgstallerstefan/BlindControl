@@ -12,9 +12,11 @@ class SimShelly:
         self.real = 100.0                  # echte Position
         self.state, self.since, self.until = "stopped", 0.0, 0.0
         self.calibrated = False
-        self.cfg = {"maxtime_open": 60.0, "maxtime_close": 60.0, "invert_directions": False, "obstruction_detection": {
+        self.no_end = False                # Motor ohne Endschalter: Einmessen schlaegt fehl
+        self.cfg = {"maxtime_open": 60.0, "maxtime_close": 60.0, "invert_directions": False, "in_mode": "dual", "swap_inputs": False, "obstruction_detection": {
             "enable": False, "direction": "both", "action": "stop", "power_thr": 1000, "holdoff": 1}}
         self.watts, self.stuck, self.errors, self.began = 120.0, False, [], 0.0  # klemmt er, zieht der Motor das Doppelte
+        self.inputs, self.held, self.last_way = ["button", "button"], [False, False], "closing"
         self.outputs = [False, False]
         self.offline_until = 0.0
         self.runner = None
@@ -30,7 +32,9 @@ class SimShelly:
     def tick(self):
         now = time.monotonic()
         if self.state == "calibrating":
-            if now >= self.until:
+            if now >= self.until and self.no_end:
+                self.state, self.real = "stopped", 100.0
+            elif now >= self.until:
                 self.state, self.calibrated, self.real = "open", True, 100.0
                 self.cfg["obstruction_detection"]["power_thr"] = self.watts * 1.15
             return
@@ -57,7 +61,7 @@ class SimShelly:
 
     def run(self, state, seconds):
         self.tick()
-        self.state, self.since, self.errors = state, time.monotonic(), []
+        self.state, self.since, self.errors, self.last_way = state, time.monotonic(), [], state
         self.began = self.since
         self.until = self.since + seconds
 
@@ -92,6 +96,11 @@ class SimShelly:
             return {"id": 0, "state": self.state, "pos_control": self.calibrated, "apower": self.load(),
                     **({"errors": self.errors} if self.errors else {}),
                     "current_pos": round(self.real) if self.calibrated else None}
+        if method == "Input.GetConfig":
+            return {"id": p["id"], "type": self.inputs[p["id"]]}
+        if method == "Input.SetConfig":
+            self.inputs[p["id"]] = p["config"]["type"]
+            return {"restart_required": False}
         if method == "Cover.GetConfig":
             return {"id": 0, **self.cfg}
         if method == "Cover.SetConfig":
@@ -119,6 +128,20 @@ class SimShelly:
         elif method != "Shelly.Reboot":
             raise ValueError(f"No handler for {method}")
         return None
+
+    def press(self, i):
+        """Druck auf den Wandtaster an Eingang i. Ein Schalter rastet dabei um."""
+        self.tick()
+        self.held[i] = not self.held[i]
+        mode, latch, n = self.cfg["in_mode"], self.inputs[i] == "switch", i ^ self.cfg["swap_inputs"]
+        if mode == "detached" or mode == "single" and n:
+            return
+        moving = self.state in ("opening", "closing")
+        if mode == "single":
+            go = None if moving else "Cover.Close" if self.last_way == "opening" else "Cover.Open"
+        else:
+            go = None if (not self.held[i] if latch else moving) else "Cover.Close" if n else "Cover.Open"
+        self.rpc(go or "Cover.Stop", {})
 
     async def handle(self, request):
         if self.reject and self.wifi and self.wifi.password == self.reject:

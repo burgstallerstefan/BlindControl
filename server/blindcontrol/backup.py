@@ -5,6 +5,7 @@ import zipfile
 
 from .cal import clean_subs
 from .screen import MAX_PHOTOS, MAX_SIZE, NAME
+from .shelly import BUTTONS
 from .store import clean_facing, new_blind, parse_import
 
 SETTINGS = "einstellungen.json"
@@ -41,6 +42,10 @@ def read_backup(path):
                 power = raw[it["ip"]].get("power")
                 if isinstance(power, dict) and all(type(power.get(k)) in (int, float) and 0 < power[k] < 5000 for k in ("open", "close")):
                     b["power"] = {k: power[k] for k in ("open", "close")}  # gemessene Leistung fuer den Klemmschutz
+                b["manual"] = raw[it["ip"]].get("manual", True) is not False
+                buttons = raw[it["ip"]].get("buttons")
+                if isinstance(buttons, dict) and buttons.get("kind") in BUTTONS and isinstance(buttons.get("swap"), bool):
+                    b["buttons"] = {"kind": buttons["kind"], "swap": buttons["swap"]}
                 blinds.append(b)
             if len({b["id"] for b in blinds}) != len(blinds):
                 raise ValueError

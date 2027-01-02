@@ -38,19 +38,19 @@ const JPG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwY
   await story("Shelly anlegen, erkennen, benennen (Bildschirmtastatur), Zeiten messen", async () => {
     await touch.locator("#results .row").filter({ hasText: "127.0.8.2" }).locator("text=Anlegen").click();
     await touch.click("#dlg >> text=Kurz runter"); await touch.waitForSelector("#toast.show >> text=Fährt 1,5 Sekunden"); await touch.waitForTimeout(1700);
-    await touch.click("#dlg >> text=Zeiten messen"); await touch.waitForSelector("#toast.show >> text=Bitte einen Namen");
+    await touch.click("#dlg >> text=Ohne Endschalter"); await touch.waitForSelector("#toast.show >> text=Bitte einen Namen");
     await touch.locator("#dlg input").click(); await touch.evaluate(() => { shift = true; drawKeyboard(); }); await type(touch, "küche"); eq(await touch.locator("#dlg input").inputValue(), "Küche", "Tastatur");
-    await touch.click("#dlg >> text=Zeiten messen"); await measure(touch, 2); await touch.click("#dlg >> text=Speichern");
+    await touch.click("#dlg >> text=Ohne Endschalter"); await touch.click("#dlg >> text=Zeiten messen"); await measure(touch, 2); await touch.click("#dlg >> text=Speichern");
     const k = await until(async () => { const k = await blind("Küche"); return k && k.up < 4 && k; }, "Küche"); if (!(k.up >= 1.9 && k.down >= 1.9 && k.down < 3)) throw Error(`gemessen ${k.up}/${k.down}`);
     await call("PATCH", "blinds/" + k.id, { up: 4.5, down: 4 });
   });
   await story("Messung abbrechen haelt den Rollladen an", async () => {
-    await touch.locator("#manage .item", { hasText: "Küche" }).click(); await touch.click("#dlg >> text=Zeiten messen"); await touch.click("#dlg >> text=Fahrt starten");
+    await touch.locator("#manage .item", { hasText: "Küche" }).click(); await touch.click("#dlg >> text=Motor ohne Endschalter"); await touch.click("#dlg >> text=Zeiten messen"); await touch.click("#dlg >> text=Fahrt starten");
     await until(async () => (await blind("Küche")).state === "opening", "faehrt"); await touch.click("#dlg >> text=Abbrechen");
     await until(async () => (await blind("Küche")).state === "stopped", "haelt an", 3000); eq((await blind("Küche")).up, 4.5, "Zeit unveraendert");
   });
   await story("Shelly haelt waehrend der Messung selbst an: Nachfrage", async () => {
-    await touch.locator("#manage .item", { hasText: "Küche" }).click(); await touch.click("#dlg >> text=Zeiten messen"); await touch.click("#dlg >> text=Fahrt starten");
+    await touch.locator("#manage .item", { hasText: "Küche" }).click(); await touch.click("#dlg >> text=Motor ohne Endschalter"); await touch.click("#dlg >> text=Zeiten messen"); await touch.click("#dlg >> text=Fahrt starten");
     await touch.waitForTimeout(1500); await call("POST", `blinds/${(await blind("Küche")).id}/stop`); await touch.click("#dlg >> text=Nein, nochmal"); await touch.waitForSelector("#dlg >> text=Fahrt starten"); await touch.click("#dlg >> text=Abbrechen");
   });
   await story("Schalter-Shelly wird beim Anlegen von selbst umgestellt", async () => {
@@ -61,7 +61,8 @@ const JPG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwY
   await story("Neuer Shelly aus der Schachtel", async () => {
     await nav(touch, "setup"); await touch.click("#do-add"); await touch.click("text=Neuer Shelly"); await touch.click("#dlg .primary"); await jobDone();
     await touch.locator("#results >> text=Einrichten").first().click(); await touch.waitForSelector("#dlg >> text=Welches Fenster ist das?", { timeout: 45000 });
-    await touch.locator("#dlg input").fill("Dachboden"); await touch.click("#dlg >> text=Zeiten später"); await until(() => blind("Dachboden"), "Dachboden");
+    await touch.locator("#dlg input").fill("Dachboden"); await touch.click("#dlg >> text=Später"); await until(() => blind("Dachboden"), "Dachboden"); eq([(await blind("Dachboden")).manual, (await blind("Dachboden")).pos], [false, null], "rechnet nicht selbst");
+    await touch.locator("#manage .item", { hasText: "Dachboden" }).locator("text=noch nicht eingemessen").waitFor(); await touch.locator("#manage .item", { hasText: "Dachboden" }).click(); await touch.waitForSelector("#dlg >> text=Nur wenn das Einmessen nicht klappt"); await touch.click("#dlg >> text=Abbrechen");
     await call("PATCH", "blinds/" + (await blind("Dachboden")).id, { up: 4, down: 4 }); eq((await blind("Dachboden")).up, 4, "Fahrzeit");
   });
   await story("Alltag: ein Fenster hoch, Stopp, ganz zu", async () => {
@@ -115,6 +116,19 @@ const JPG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwY
     await phone.click("#plan-new"); await phone.click("#dlg .seg >> text=Sonne am Fenster"); await phone.locator("#dlg .chips >> nth=0 >> text=Auf 25 %").click(); await phone.locator("#dlg .chips >> nth=1 >> text=Öffnen").click();
     await phone.locator("#dlg .primary").click(); const s = await until(async () => { const s = await state(); return s.schedules.length === 2 && s; }, "gespeichert"), p = s.schedules.find(x => x.when === "sun"); eq([p.pos, p.after, p.all], [25, 100, true], "Plan");
     await phone.locator(".plan", { hasText: "sobald die Sonne aufs Fenster scheint, danach öffnen" }).locator(".edit").click(); eq(await phone.locator("#dlg .chips >> nth=1 >> .on").textContent(), "Öffnen", "beim Bearbeiten"); await phone.click("#dlg >> text=Löschen"); await until(async () => (await state()).schedules.length === 1, "geloescht");
+  });
+  await story("Einmessen: der Shelly misst selbst, danach keine Handzeiten mehr", async () => {
+    await nav(touch, "setup"); const item = touch.locator("#manage .item", { hasText: "Bad" }); await item.click();
+    await touch.locator("#dlg input").fill("Badezimmer"); await touch.locator("#dlg .item", { hasText: "fährt einmal ganz auf" }).click(); await touch.waitForSelector("#dlg >> text=erkennt dabei die Endschalter"); await touch.locator("#dlg .primary").click(); await until(async () => (await blind("Badezimmer"))?.calibrated, "eingemessen", 20000); await jobDone();
+    eq((await state()).blinds.some(x => x.name === "Badezimmer"), true, "Name nicht verloren"); await call("PATCH", "blinds/" + (await blind("Badezimmer")).id, { name: "Bad" }); await item.locator("text=eingemessen").waitFor(); await item.click(); await touch.waitForSelector("#dlg >> text=Neu einmessen"); eq(await touch.locator("#dlg >> text=Motor ohne Endschalter").count(), 0, "keine Handzeiten"); await touch.click("#dlg >> text=Abbrechen");
+    await call("POST", `blinds/${(await blind("Bad")).id}/position`, { pos: 40 }); await until(async () => { const b = await blind("Bad"); return b.pos === 40 && b.state === "stopped"; }, "40 Prozent", 15000);
+  });
+  await story("Wandtaster: Art waehlen, bleibt gespeichert", async () => {
+    const open = async () => { await nav(touch, "setup"); await touch.locator("#manage .item", { hasText: "Büro" }).click(); await touch.click("#dlg >> text=Art der Taster"); await touch.waitForSelector("#dlg h2 >> text=: Wandtaster"); };
+    await open(); eq(await touch.locator("#dlg [aria-checked=true] b").textContent(), "Zwei Taster", "Vorgabe");
+    await touch.click("#dlg >> text=Ein Taster"); await touch.waitForSelector("#dlg >> text=auf, stopp, zu, stopp"); await touch.click("#dlg >> text=Taster an S2"); await touch.locator("#dlg .primary").click(); await touch.waitForSelector("#toast.show >> text=Gespeichert");
+    await open(); eq([await touch.locator("#dlg [aria-checked=true] b").textContent(), await touch.locator("#dlg .chips .on").textContent()], ["Ein Taster", "Taster an S2"], "gespeichert");
+    await touch.click("#dlg >> text=Ohne Wandtaster"); eq(await touch.locator("#dlg >> text=Anschluss am Shelly").isVisible(), false, "Anschluss ausgeblendet"); await touch.click("#dlg >> text=Abbrechen");
   });
   await story("Alle in Ausgangsposition: fahren auf, lassen sich stoppen", async () => {
     await nav(touch, "setup"); await touch.click("#do-home"); await touch.click("#dlg >> text=Alle auffahren"); await until(async () => (await state()).blinds.filter(x => x.online).every(x => x.state === "opening" || x.pos === 100), "alle fahren");
@@ -200,7 +214,7 @@ const JPG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwY
     await phone.locator("#dlg .primary").click(); await phone.waitForSelector("#toast.show >> text=mindestens einen Tag"); await phone.click("#dlg >> text=Abbrechen"); eq((await state()).schedules.length, 1, "Anzahl");
   });
   await story("Fahrzeiten auf andere Fenster uebernehmen", async () => {
-    await nav(touch, "setup"); await touch.locator("#manage .item", { hasText: "Küche" }).click(); await touch.click("text=Zeiten übernehmen …");
+    await nav(touch, "setup"); await touch.locator("#manage .item", { hasText: "Küche" }).click(); await touch.click("#dlg >> text=Motor ohne Endschalter"); await touch.click("text=Auch für andere Fenster …");
     await touch.locator("#dlg .chips button", { hasText: "Büro" }).click(); await touch.locator("#dlg .primary").click();
     await until(async () => (await blind("Büro")).up === 4.5, "Zeit"); eq((await blind("Bad")).up, 4, "Bad unveraendert");
   });
@@ -232,7 +246,7 @@ const JPG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwY
     await row("Kabinett").locator("button").click(); await phone.waitForSelector("#dlg >> text=zum Beispiel eine Lüftung"); if (OUT) await phone.screenshot({ path: OUT + "/heimnetz-frage.png" });
     await phone.click("#dlg button >> text=Abbrechen"); eq((await state()).blinds.length, before, "Abbrechen aendert nichts");
     await row("Kabinett").locator("button").click(); await phone.locator("#dlg .primary").click(); await phone.waitForSelector("#dlg >> text=Welches Fenster ist das?", { timeout: 30000 });
-    await phone.locator("#dlg input").first().fill("Kabinett"); await phone.click("#dlg >> text=Zeiten später"); const k = await until(() => blind("Kabinett"), "Kabinett"); eq(k.ip.startsWith("127.0.8."), true, "am Hotspot");
+    await phone.locator("#dlg input").first().fill("Kabinett"); await phone.click("#dlg >> text=Später"); const k = await until(() => blind("Kabinett"), "Kabinett"); eq(k.ip.startsWith("127.0.8."), true, "am Hotspot");
     await phone.click("#results >> text=Alle anlegen"); await phone.waitForSelector("#dlg >> text=Lüftung"); eq(await phone.locator("#dlg [aria-checked=true]").count(), 0, "nichts vorausgewaehlt"); eq(await phone.locator("#dlg .primary").isDisabled(), true, "Knopf gesperrt");
     // Laeuft die Suche nach dem letzten Treffer noch weiter, muss der Knopf am Ende trotzdem kommen
     eq(await phone.evaluate(() => { const was = S.job.running, all = () => /Alle anlegen/.test($("#results").textContent); S.job.running = true; render(); const during = all(); S.job.running = false; render(); const after = all(); S.job.running = was; return [during, after]; }), [false, true], "Alle anlegen nach der Suche");

@@ -78,15 +78,18 @@ def job(path, body=None, seconds=120, fails=False):
     return j
 
 
+MOVING = ("opening", "closing", "calibrating")
+
+
 def drive(what="close", seconds=60):
     """Alle fahren und am Motor nachsehen, ob wirklich jeder angekommen ist."""
     want = 0 if what == "close" else 100
     r = app("POST", "all/" + what)
     assert not r.get("failed"), f"Nicht gefahren: {r['failed']}"
     until(f"alle Rollläden auf {want} %", lambda: all(s["window"] == want for s in shellys().values()), seconds)
-    # Frisch angelegt ist die Position unbekannt, bis eine volle Fahrt samt Reserve vorbei ist
-    until("App zeigt dasselbe", lambda: all(b["pos"] == want and b["state"] == "stopped" for b in state()["blinds"]), 60)
-    until("Motoren stehen", lambda: all(s["state"] == "stopped" for s in shellys().values()), 30)
+    # Nicht eingemessen und nicht bewusst von Hand gemessen: Dann behauptet die App auch keine Position
+    until("App zeigt dasselbe", lambda: all(b["pos"] == (want if b["calibrated"] or b["manual"] else None) and b["state"] not in MOVING for b in state()["blinds"]), 60)
+    until("Motoren stehen", lambda: all(s["state"] not in MOVING for s in shellys().values()), 30)
 
 
 def go_home(net="192.168.1"):
@@ -236,10 +239,60 @@ def router_aus():
 @story("Wandtaster: Die App zeigt, dass der Rollladen von Hand gefahren wurde")
 def wandtaster():
     adopted()
+    job(f"blinds/{next(b['id'] for b in state()['blinds'] if b['mac'] == shellys()['Bad']['mac'])}/calibrate")
     drive("open")
     lab("press", n=shellys()["Bad"]["n"], key="Close")
     until("Motor unten", lambda: shellys()["Bad"]["window"] == 0, 40)
     until("App zeigt genau einen geschlossen", lambda: [b["pos"] for b in state()["blinds"]].count(0) == 1, 60)
+
+
+@story("Tasterart: Ein Taster für alles, danach Schalter mit vertauschten Anschlüssen")
+def tasterart():
+    adopted()
+    drive("open")
+    s = shellys()["Bad"]
+    b = next(b for b in state()["blinds"] if b["mac"] == s["mac"])
+    press = lambda key: lab("press", n=s["n"], key=key)
+    now = lambda: shellys()["Bad"]["state"]
+    app("PUT", f"blinds/{b['id']}/buttons", {"kind": "ein", "swap": False})
+    for want in ("closing", "stopped", "opening", "stopped"):
+        press("Open")
+        assert now() == want, f"{now()} statt {want}"
+        time.sleep(1.5)
+    app("PUT", f"blinds/{b['id']}/buttons", {"kind": "schalter", "swap": True})
+    press("Open")       # S1 ist jetzt runter und rastet ein
+    assert now() == "closing", now()
+    until("Motor unten", lambda: shellys()["Bad"]["window"] == 0, 40)
+    press("Open")
+    assert now() == "stopped" and app("GET", f"blinds/{b['id']}/buttons") == {"kind": "schalter", "swap": True}
+
+
+@story("Einmessen: danach zeigt die App genau die Position des Shelly, auch am Wandtaster und nach einem Stromausfall")
+def einmessen():
+    adopted()
+    s = shellys()["Bad"]
+    b = next(b for b in state()["blinds"] if b["mac"] == s["mac"])
+    mine = lambda: next(x for x in state()["blinds"] if x["id"] == b["id"])
+    same = lambda: until("App und Shelly gleich", lambda: mine()["state"] not in MOVING and mine()["pos"] == round(shellys()["Bad"]["window"]), 40)
+    assert mine()["pos"] is None, "Position geraten"
+    assert raw("POST", f"blinds/{b['id']}/position", {"pos": 50})["code"] == 400
+    job(f"blinds/{b['id']}/calibrate")
+    assert mine()["calibrated"] and mine()["pos"] == 100
+    app("POST", f"blinds/{b['id']}/position", {"pos": 40})
+    until("Motor auf 40 %", lambda: round(shellys()["Bad"]["window"]) == 40, 40)
+    same()
+    lab("press", n=s["n"], key="Close")
+    time.sleep(2)
+    lab("press", n=s["n"], key="Close")
+    same()
+    assert 0 < mine()["pos"] < 40, mine()["pos"]
+    lab("shelly-power", n=s["n"], on=False)
+    until("nicht erreichbar", lambda: mine()["online"] is False, 60)
+    lab("shelly-power", n=s["n"], on=True)
+    until("wieder da", lambda: mine()["online"], 90)
+    same()
+    drive("close")
+    drive("open")
 
 
 @story("Shelly ohne Strom: Die anderen fahren, er wird als nicht erreichbar angezeigt")
@@ -363,6 +416,10 @@ def prepare():
 
 def begin():
     lab("thaw", name="bereit")
+    # Nach einem Absturz von Docker kann im Abbild ein aelterer Stand stecken
+    if until("Main-Pi antwortet", lambda: lab("touch", pi="main", method="GET", path="/static/stand.txt", body=None), 40)["text"] != code():
+        prepare()
+        lab("thaw", name="bereit")
     lab("shellys", places={})
     if world()["home"]["net"] != "192.168.1":
         lab("net", net="192.168.1")

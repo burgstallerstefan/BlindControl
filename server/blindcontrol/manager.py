@@ -17,7 +17,7 @@ import aiohttp
 
 from . import __version__
 from .config import STANDARD
-from .shelly import PROFILES, Shelly, ShellyError, ShellyGone
+from .shelly import BUTTONS, PROFILES, Shelly, ShellyError, ShellyGone
 from . import cal
 from .backup import read_backup, restore_photos, write_backup
 from .mdns import Name
@@ -87,6 +87,12 @@ def guard(b):
     """Ab so viel Watt klemmt der Motor. None, solange nicht beide Richtungen gemessen sind."""
     p = b.get("power") or {}
     return round(max(p.values()) * GUARD) if p.get("open") and p.get("close") else None
+
+
+def manual(b):
+    """Motor ohne Endschalter, bewusst so gewaehlt: Nur dann rechnet BlindControl die Position selbst.
+    Rolllaeden von frueher haben das Feld nicht und laufen weiter wie bisher, bis sie eingemessen sind."""
+    return b.get("manual", True)
 
 
 class Runtime:
@@ -217,7 +223,7 @@ class Manager:
                 "facing": b.get("facing"), "sun": self._sun_today(b, now),
                 "pos": None if r.pos is None else round(r.pos), "state": r.state,
                 "online": r.online, "profile": r.profile, "calibrated": r.calibrated,
-                "error": r.error, "jam": r.jam, "guard": None if r.calibrated else guard(b)})
+                "manual": manual(b), "error": r.error, "jam": r.jam, "guard": None if r.calibrated else guard(b)})
         return {"next": self.next_run(now), "sun": self.sun_info(now),
                 "repeater": self.repeater(), "system": {"main": self.main_info, "repeater": self.repeater_info},
                 "screen": self.store.settings["screen"], "photos": self.photos.names(), "weather": self.weather,
@@ -274,13 +280,18 @@ class Manager:
             r.peak = max(r.peak, st.get("apower") or 0)
         if r.measure and r.state not in MOVING and not r.measure[2]:
             r.measure = (*r.measure[:2], time.monotonic())
-        if b.get("sync") and r.state not in MOVING:  # Fahrzeiten noch nicht ans Geraet uebertragen
+        if b.get("sync") and r.state not in (*MOVING, "calibrating"):  # Fahrzeiten noch nicht ans Geraet uebertragen
+            want = lambda: (b["up"], b["down"], guard(b), b.get("buttons"))
+            sent = want()
             if not r.calibrated:
                 await sh.set_times(b["up"], b["down"])
                 if guard(b):
                     await sh.set_guard(True, guard(b))
-            b["sync"] = False
-            self.store.save()
+            if b.get("buttons"):
+                await sh.set_buttons(**b["buttons"])
+            if want() == sent:  # sonst wurde waehrenddessen etwas geaendert: naechstes Mal noch einmal
+                b["sync"] = False
+                self.store.save()
 
     async def _ensure_cover(self, b, r, fresh=False):
         """Vor jeder Bedienung: Nur im Rollladen-Modus verriegelt der Shelly beide Richtungen."""
@@ -308,8 +319,10 @@ class Manager:
         old, new = r.state, st.get("state", "stopped")
         r.calibrated = bool(st.get("pos_control"))
         r.jam = "obstruction" in (st.get("errors") or ())  # bleibt bis zur naechsten Fahrt
-        if r.calibrated and st.get("current_pos") is not None:
-            r.pos = float(st["current_pos"])
+        if r.calibrated:  # immer genau das, was der Shelly sagt, auch wenn er es gerade nicht weiss
+            r.pos = None if st.get("current_pos") is None else float(st["current_pos"])
+        elif not manual(b):
+            r.pos = {"open": 100.0, "closed": 0.0}.get(new)
         else:
             # Nicht kalibriert: Position aus der Fahrzeit schaetzen
             if old in ("opening", "closing") and r.moved_at is not None:
@@ -331,8 +344,9 @@ class Manager:
                 r.pos = 0.0
         r.moved_at = now if new in ("opening", "closing") else None
         r.state = new
-        if new not in ("opening", "closing") and r.pos is not None and b.get("pos") != round(r.pos):
-            b["pos"] = round(r.pos)
+        pos = None if r.pos is None else round(r.pos)
+        if new not in MOVING and new != "calibrating" and b.get("pos") != pos:
+            b["pos"] = pos
             self.store.save()
 
     # ---------- Fahren ----------
@@ -438,6 +452,7 @@ class Manager:
         if r.peak >= GUARD_MIN:
             b = self.get(bid)
             b["power"], b["sync"] = (b.get("power") or {}) | {m[0]: round(r.peak, 1)}, True
+        self.get(bid)["manual"] = True
         await self._command(self.get(bid), "Cover.Stop")
         r.pos = 100.0 if m[0] == "open" else 0.0
         self.get(bid)["pos"] = round(r.pos)
@@ -455,6 +470,8 @@ class Manager:
             return await self.move(bid, "open" if pos else "close")
         if r.calibrated:
             return await self._command(b, "Cover.GoToPosition", {"pos": pos})
+        if not manual(b):
+            raise ValueError("Bitte zuerst einmessen")
         if r.state in ("opening", "closing"):
             await self.move(bid, "stop")
         if r.pos is None:
@@ -530,6 +547,8 @@ class Manager:
         if "facing" in data:
             b["facing"] = clean_facing(data["facing"])
         b["up"], b["down"] = up, down
+        if changed and not self.rt[bid].calibrated:  # Zeiten von Hand
+            b["manual"] = True
         b["sync"] = b.get("sync") or changed  # die naechste Abfrage uebertraegt sie
         self.store.save()
         self.notify()
@@ -543,6 +562,8 @@ class Manager:
         if not up or not down:
             raise ValueError("Bitte beide Fahrzeiten angeben")
         for b in blinds:
+            if not self.rt[b["id"]].calibrated:
+                b["manual"] = True
             await self.edit(b["id"], {"up": up, "down": down})
 
     async def remove(self, bid):
@@ -574,6 +595,35 @@ class Manager:
         self.rt[bid].pos = b["pos"] = None
         self.store.save()
         self.notify()
+
+    async def buttons(self, bid):
+        b = self.get(bid)
+        if self.rt[bid].profile != "cover":
+            raise ValueError("Noch nicht als Rollladen eingerichtet")
+        return await self.shelly(b["ip"]).buttons()
+
+    async def set_buttons(self, bid, kind, swap):
+        """Art der Wandtaster. Bleibt gemerkt und kommt nach einem Werksreset wieder in den Shelly."""
+        if kind not in BUTTONS or not isinstance(swap, bool):
+            raise ValueError("Unbekannte Tasterart")
+        b, r = self.get(bid), self.rt[bid]
+        async with r.lock:
+            await self._ensure_cover(b, r, fresh=True)
+            sh = self.shelly(b["ip"])
+            if (await sh.rpc("Cover.GetStatus", {"id": 0})).get("state") in (*MOVING, "calibrating"):
+                raise ValueError("Bitte warten, bis der Rollladen steht")
+            old, sync = b.get("buttons"), b.get("sync")
+            b["buttons"], b["sync"] = {"kind": kind, "swap": swap}, True
+            self.store.save()  # reisst die Verbindung mittendrin ab, holt die naechste Abfrage es nach
+            try:
+                await sh.set_buttons(kind, swap)
+            except ShellyError:
+                await sh.info()  # antwortet er noch, hat er abgelehnt: nicht immer wieder versuchen
+                b["buttons"], b["sync"] = old, sync
+                self.store.save()
+                raise
+            b["sync"] = sync
+            self.store.save()
 
     def import_list(self, data):
         added, skipped = 0, []
@@ -1116,6 +1166,7 @@ class Manager:
 
     async def job_calibrate(self, bid):
         b = self.get(bid)
+        self.job["blind"] = bid
         sh = self.shelly(b["ip"])
         self.say(f"„{label(b)}“ fährt zum Einmessen auf und zu …")
         r = self.rt[bid]
@@ -1136,9 +1187,11 @@ class Manager:
                 continue
             if st.get("state") != "calibrating":
                 if not st.get("pos_control"):
-                    raise ShellyError("Einmessen fehlgeschlagen: " +
-                                      (", ".join(st.get("errors", [])) or "Endlagen nicht erkannt"))
+                    raise ShellyError("Einmessen fehlgeschlagen: " + (", ".join(st.get("errors", [])) or "Endlagen nicht erkannt") +
+                                      ". Nichts im Weg? Dann hat der Motor vielleicht keine Endschalter")
+                b["manual"] = False  # ab jetzt zaehlt nur der Shelly, auch nach einem Werksreset
                 self._apply(b, self.rt[bid], st)
+                self.store.save()
                 await sh.set_guard(True)  # die Grenze hat der Shelly beim Einmessen selbst bestimmt
                 return self.say("Eingemessen, die Position ist jetzt genau")
             await asyncio.sleep(1)

@@ -7,6 +7,13 @@ import aiohttp
 PROFILES = ("switch", "cover")  # nur diese Geraete haben zwei Ausgaenge, die sich gegenseitig sperren koennen
 
 
+# Wandtaster: (Betriebsart der Eingaenge, Art der Eingaenge)
+BUTTONS = {"taster": ("dual", "button"),     # federt zurueck: druecken faehrt, nochmal druecken stoppt
+           "schalter": ("dual", "switch"),   # faehrt, solange eingeschaltet oder gehalten
+           "ein": ("single", "button"),      # ein Taster: auf, stopp, zu, stopp
+           "aus": ("detached", None)}        # Eingaenge ohne Wirkung
+
+
 class ShellyError(Exception):
     pass
 
@@ -84,6 +91,36 @@ class Shelly:
         """Klemmschutz: Zieht der Motor mehr als watts, haelt der Shelly selbst an. Die erste Sekunde (Anlaufstrom) zaehlt nicht."""
         c = {"enable": on, "direction": "both", "action": "stop", "holdoff": 1}
         await self.rpc("Cover.SetConfig", {"id": 0, "config": {"obstruction_detection": c | ({"power_thr": watts} if watts else {})}})
+
+    async def buttons(self):
+        """Wie der Shelly seine Wandtaster gerade versteht; kind ist None, wenn es keine unserer Arten ist."""
+        c = await self.rpc("Cover.GetConfig", {"id": 0})
+        types = [(await self.rpc("Input.GetConfig", {"id": i})).get("type") for i in (0, 1)]
+        mode, swap = c.get("in_mode"), bool(c.get("swap_inputs"))
+        used = {types[swap]} if mode == "single" else set(types)
+        kind = {"detached": "aus", "single": "ein"}.get(mode) or next(
+            (k for k, (m, t) in BUTTONS.items() if m == mode and used == {t}), None)
+        return {"kind": kind, "swap": swap}
+
+    async def set_buttons(self, kind, swap):
+        """Waehrend der Umstellung sind die Eingaenge ohne Wirkung, damit dabei nichts losfaehrt."""
+        mode, type_ = BUTTONS[kind]
+        old = {k: v for k, v in (await self.rpc("Cover.GetConfig", {"id": 0})).items() if k in ("in_mode", "swap_inputs")}
+        types = [(await self.rpc("Input.GetConfig", {"id": i})).get("type") for i in (0, 1)]
+        await self.rpc("Cover.SetConfig", {"id": 0, "config": {"in_mode": "detached"}})
+        try:
+            if type_:
+                for i in (0, 1):
+                    await self.rpc("Input.SetConfig", {"id": i, "config": {"type": type_}})
+            await self.rpc("Cover.SetConfig", {"id": 0, "config": {"in_mode": mode, "swap_inputs": swap}})
+        except ShellyError:  # abgelehnt: Die Wandtaster muessen weiter gehen wie vorher
+            for i in (0, 1):
+                try:
+                    await self.rpc("Input.SetConfig", {"id": i, "config": {"type": types[i]}})
+                except ShellyError:
+                    pass
+            await self.rpc("Cover.SetConfig", {"id": 0, "config": old})
+            raise
 
     async def wifi(self):
         return (await self.rpc("WiFi.GetConfig")).get("sta") or {}

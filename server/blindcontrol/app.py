@@ -144,6 +144,18 @@ async def measured(request):
     return ok(seconds=await request.app[MGR].measured(request.match_info["id"]))
 
 
+@routes.get("/api/blinds/{id}/buttons")
+async def buttons(request):
+    return web.json_response(await request.app[MGR].buttons(request.match_info["id"]))
+
+
+@routes.put("/api/blinds/{id}/buttons")
+async def set_buttons(request):
+    d = await body(request)
+    await request.app[MGR].set_buttons(request.match_info["id"], d.get("kind"), d.get("swap", False))
+    return ok()
+
+
 @routes.post("/api/blinds/{id}/{action}")
 async def move(request):
     await request.app[MGR].move(request.match_info["id"], request.match_info["action"])

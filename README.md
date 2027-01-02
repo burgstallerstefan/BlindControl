@@ -37,7 +37,7 @@ Am Touchscreen oder im Browser unter `http://192.168.10.2` (im Heimnetz auch `ht
 - *Im Heimnetz suchen* findet Shellys, die schon im eigenen WLAN hängen. Der Main-Pi sucht über den Router, ändert dabei nichts und holt nur die ausgewählten zum Hotspot. Vorher stellt er sie auf Rollladen um. Hängt ein schon angelegter Shelly wieder dort, bringt ihn *Zurückholen* unter seiner alten Adresse zurück, Name, Fahrzeiten und Zeitpläne bleiben.
 - *Alle anlegen* übernimmt mehrere gefundene auf einmal.
 
-Danach geht es immer gleich weiter: **Kurz runter** tippen und schauen, welcher Rollladen sich bewegt, **Namen eingeben**, **Zeiten messen**. Beim Messen fährt der Rollladen einmal ganz hoch, runter und wieder hoch, und du tippst jeweils genau dann, wenn er am Anschlag steht.
+Danach geht es immer gleich weiter: **Kurz runter** tippen und schauen, welcher Rollladen sich bewegt, **Namen eingeben**, **Einmessen**. Der Rollladen fährt dabei ganz auf und zu, der Shelly erkennt die Endschalter selbst. Danach ist er sofort startklar.
 
 **Rollladen-Modus:** Sobald ein Shelly angelegt ist, und noch einmal vor jeder Bedienung, prüft BlindControl den Modus und stellt ihn bei Bedarf selbst um (der Shelly startet dabei neu). Erst in diesem Modus verriegelt das Gerät beide Richtungen und stoppt auch ohne Main-Pi. Geräte, die nur gefunden, aber nicht angelegt sind, bleiben unverändert. Antwortet unter der Adresse ein anderer Shelly, wird er weder umgestellt noch gefahren.
 
@@ -47,9 +47,13 @@ Vor jeder Fahrt muss der Shelly den Rollladen-Modus frisch bestätigen, sonst wi
 
 „Alle“ und Zeitpläne starten die Motoren im Abstand von 0,4 Sekunden, damit nicht alle Anlaufströme zusammenfallen. Stopp wirkt sofort auf alle.
 
-**Fahrzeiten:** Jeder Rollladen hat eigene Zeiten für hoch und runter. Daraus wird die Position berechnet, Sensoren sind nicht nötig. *Zeiten messen* stoppt sie mit, *Zeiten übernehmen* kopiert sie auf andere Fenster.
+**Position:** Nach dem *Einmessen* kennt der Shelly seine Position selbst, auch bei Fahrten am Wandtaster. BlindControl zeigt genau diesen Wert und rechnet nicht parallel. Nach einem Tausch oder Werksreset den einen Rollladen neu einmessen, Name und Zeitpläne liegen auf dem Main-Pi und bleiben.
 
-**Klemmschutz:** Beim *Zeiten messen* merkt sich BlindControl die höchste Leistung des Motors. Zieht er später mehr als 25 % darüber, hält der Shelly ihn selbst an und die App meldet *Motor klemmt*, bis er wieder fährt. Schon angelegte Rollläden dafür einmal neu messen. Nach *Automatisch einmessen* gilt die Grenze, die der Shelly selbst bestimmt hat. Das schützt den Motor, **nicht Personen oder Tiere**. Einen gerissenen Gurt oder einen leer drehenden Motor erkennt es nicht.
+**Motor ohne Endschalter:** Schlägt das Einmessen fehl, lässt sich dieser Weg beim Rollladen bewusst wählen. *Zeiten messen* stoppt hoch und runter mit, du tippst jeweils am Anschlag, und BlindControl rechnet die Position daraus. Das ist ungenauer. Rollläden aus früheren Versionen laufen so weiter, bis sie eingemessen sind.
+
+**Wandtaster:** Ohne Auswahl bleibt alles, wie es im Shelly eingestellt ist. Beim Rollladen unter *Wandtaster* stehen zur Wahl: zwei Taster, zwei Schalter (oder Taster zum Gedrückthalten), ein Taster für alles (auf, stopp, zu, stopp) und ohne Wandtaster, dazu der Anschluss an S1 und S2. Nach einem Werksreset stellt BlindControl die Auswahl wieder her.
+
+**Klemmschutz:** Beim *Einmessen* bestimmt der Shelly die Grenze selbst. Zieht der Motor später mehr, hält der Shelly ihn an und die App meldet *Motor klemmt*, bis er wieder fährt. Bei *Zeiten messen* merkt sich BlindControl die höchste Leistung und setzt die Grenze 25 % darüber. Das schützt den Motor, **nicht Personen oder Tiere**. Einen gerissenen Gurt oder einen leer drehenden Motor erkennt es nicht.
 
 **Zeitpläne** laufen nach Uhrzeit oder nach Sonnenauf- und -untergang, auf Wunsch versetzt („30 Min. nach Sonnenuntergang“) und begrenzt („nicht früher als 07:00“). Dafür einmal den **Standort** wählen, gerechnet wird ohne Internet. 
 
@@ -99,7 +103,7 @@ Bei der nächsten Änderung am Grundsystem prüfen, ob auch das Grundsystem onli
 ## Vor der Inbetriebnahme zu klären
 
 - [ ] **Wie sind die Wandtaster verkabelt?** Richtig ist: Taster an die Eingänge S1 und S2 des Shelly, nur der Shelly schaltet den Motor. Dann verriegelt er beide Richtungen, und die Anzeige bekommt jede Fahrt mit. Hängen die Taster direkt am Motor, können Taster und Shelly gleichzeitig verschiedene Richtungen einschalten. Das kann den Motor zerstören. In diesem Fall die Steuerung nicht verwenden, bis eine Elektrofachkraft umverdrahtet hat.
-- [ ] **Taster (federt zurück) oder Schalter (rastet ein)?** Davon hängt die Einstellung der Shelly-Eingänge ab. Nach dem Umstellen am ersten Fenster prüfen.
+- [ ] **Taster (federt zurück) oder Schalter (rastet ein)?** Beim Rollladen unter *Wandtaster* einstellen und am ersten Fenster prüfen.
 
 ## Am PC testen
 

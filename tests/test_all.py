@@ -15,7 +15,7 @@ sys.path.append("image/files/usr/local/lib/blindcontrol")
 from blindcontrol.app import make_app
 from blindcontrol.config import Settings
 from blindcontrol.manager import Manager
-from blindcontrol.shelly import ShellyError
+from blindcontrol.shelly import Shelly, ShellyError
 from blindcontrol.sim import SimShelly, start_world
 from blindcontrol.store import Store, clean_time, new_blind, parse_import
 from blindcontrol.wifi import Wifi, WifiError, split_terse
@@ -352,6 +352,13 @@ async def test_calibrate(world):
     b = m.add("A", "127.0.8.4")
     await until(lambda: m.rt[b["id"]].online)
     j = await job(m, c, f"blinds/{b['id']}/calibrate")
+    dev["127.0.8.5"].no_end = True  # ohne Endschalter: klare Meldung, nichts gilt als eingemessen, Zeiten von Hand gehen
+    n = m.add("B", "127.0.8.5")
+    await until(lambda: m.rt[n["id"]].online)
+    bad = await job(m, c, f"blinds/{n['id']}/calibrate")
+    assert "keine Endschalter" in bad["error"] and bad["blind"] == n["id"] and not m.rt[n["id"]].calibrated and not n["manual"]
+    await c.put("/api/times", json={"blinds": [n["id"]], "up": 8, "down": 7})
+    assert n["manual"]
     assert not j["error"] and dev["127.0.8.4"].cfg["obstruction_detection"]["enable"]
     await c.post(f"/api/blinds/{b['id']}/position", json={"pos": 90})
     await until(lambda: m.rt[b["id"]].pos == 90)
@@ -683,6 +690,110 @@ async def test_measure_times(world):
     await until(lambda: d.cfg["maxtime_open"] == 4.4)
 
 
+async def test_position_only_from_shelly(world):
+    """Ohne Einmessen wird nichts geraten; danach gilt genau der Wert des Shelly, auch bei Fahrten am Wandtaster."""
+    m, c, dev = world
+    d = dev["127.0.8.2"]
+    b = m.add("A", d.ip)
+    r, at = m.rt[b["id"]], lambda p: c.post(f"/api/blinds/{b['id']}/position", json={"pos": p})
+    await until(lambda: r.online and not b["sync"])
+    assert b["manual"] is False
+    await c.post(f"/api/blinds/{b['id']}/close", json={})
+    await until(lambda: r.state == "closing")
+    await c.post(f"/api/blinds/{b['id']}/stop", json={})
+    assert r.pos is None and b["pos"] is None
+    x = await at(50)
+    assert x.status == 400 and "einmessen" in await x.text()
+    assert not (await job(m, c, f"blinds/{b['id']}/calibrate"))["error"]
+    assert r.pos == 100 and not b["manual"]
+    d.up = d.down = 9  # laenger als der Abstand zweier Abfragen
+    assert (await at(50)).status == 200
+    await until(lambda: r.state == "stopped" and r.pos == 50)
+    d.press(1)
+    await until(lambda: r.state == "closing")
+    d.press(1)
+    await until(lambda: r.state == "stopped" and r.pos == round(d.real) < 50)
+    told = d.rpc                       # der Shelly weiss seine Position nicht mehr
+    d.rpc = lambda me, p: (told(me, p) | {"current_pos": None}) if me == "Cover.GetStatus" else told(me, p)
+    await until(lambda: r.pos is None and b["pos"] is None)
+    d.rpc, d.calibrated = told, False  # und nach einem Werksreset wird auch nicht geraten
+    await until(lambda: not r.calibrated)
+    assert r.pos is None and not b["manual"]
+    await c.put("/api/times", json={"blinds": [b["id"]], "up": 9, "down": 9})  # bewusst: Motor ohne Endschalter
+    assert b["manual"]
+
+
+async def test_buttons(world):
+    """Jede Tasterart kommt im Shelly an, faehrt wie versprochen und ueberlebt einen Werksreset."""
+    m, c, dev = world
+    d = dev["127.0.8.2"]
+    b = m.add("A", d.ip, 9, 9)
+    url = f"/api/blinds/{b['id']}/buttons"
+    await until(lambda: m.rt[b["id"]].online and not b.get("sync"))
+    assert not any(x[0] == "Input.SetConfig" or "in_mode" in x[1].get("config", {}) for x in d.calls)  # von selbst nichts verstellen
+    assert await (await c.get(url)).json() == {"kind": "taster", "swap": False} and "buttons" not in b
+
+    async def choose(kind, swap=False):
+        r = await c.put(url, json={"kind": kind, "swap": swap})
+        assert r.status == 200, await r.text()
+        assert await (await c.get(url)).json() == {"kind": kind, "swap": swap}
+
+    def press(*keys):
+        out = []
+        for i in keys:
+            d.press(i)
+            out.append(d.state)
+        return out
+    d.real = 50.0
+    for kind, swap, keys, want in (("taster", False, (0, 0, 1, 1), ["opening", "stopped", "closing", "stopped"]),
+                                   ("taster", True, (0, 0, 1, 1), ["closing", "stopped", "opening", "stopped"]),
+                                   ("schalter", False, (0, 0, 1, 1), ["opening", "stopped", "closing", "stopped"]),
+                                   ("ein", False, (0, 0, 0, 0, 1), ["opening", "stopped", "closing", "stopped", "stopped"]),
+                                   ("aus", False, (0, 1), ["stopped", "stopped"])):
+        d.last_way = "closing"
+        await choose(kind, swap)
+        assert press(*keys) == want, kind
+    assert (await c.put(url, json={"kind": "?", "swap": False})).status == 400
+    assert (await c.put(url, json={"kind": "ein", "swap": 1})).status == 400
+    await c.post(f"/api/blinds/{b['id']}/open", json={})
+    r = await c.put(url, json={"kind": "ein"})
+    assert r.status == 400 and "steht" in await r.text() and d.cfg["in_mode"] == "detached"  # waehrend der Fahrt nicht
+    await c.post(f"/api/blinds/{b['id']}/stop", json={})
+    await choose("taster")
+    told = d.rpc
+    def refuse(me, p):
+        if me == "Input.SetConfig" and p["config"]["type"] == "switch":
+            raise ValueError("Invalid type")
+        return told(me, p)
+    d.rpc = refuse  # lehnt der Shelly ab, gehen die Taster weiter wie vorher, und niemand versucht es ewig
+    assert (await c.put(url, json={"kind": "schalter", "swap": True})).status != 200
+    assert await (await c.get(url)).json() == {"kind": "taster", "swap": False} == b["buttons"] and not b["sync"]
+    d.rpc = told
+    await choose("schalter", True)
+    d.profile, d.inputs, d.cfg["in_mode"], d.cfg["swap_inputs"] = "switch", ["button", "button"], "dual", False
+    await until(lambda: d.profile == "cover" and d.inputs == ["switch", "switch"] and d.cfg["swap_inputs"] and d.cfg["in_mode"] == "dual" and not b["sync"])
+
+
+async def test_change_while_syncing(world, monkeypatch):
+    """Neue Fahrzeiten, waehrend gerade alte uebertragen werden, duerfen nicht verloren gehen."""
+    m, c, dev = world
+    d = dev["127.0.8.2"]
+    b = m.add("A", d.ip, 20, 20)
+    await until(lambda: m.rt[b["id"]].online and not b["sync"])
+    real, busy = Shelly.set_times, asyncio.Event()
+
+    async def slow(self, up, down):
+        await real(self, up, down)
+        busy.set()
+        await asyncio.sleep(0.5)
+    monkeypatch.setattr(Shelly, "set_times", slow)
+    await m.edit(b["id"], {"up": 11, "down": 11})
+    await asyncio.wait_for(busy.wait(), 10)
+    await m.edit(b["id"], {"up": 30, "down": 30})
+    await until(lambda: not b["sync"])
+    assert d.cfg["maxtime_close"] == 33 and d.cfg["maxtime_open"] == 33
+
+
 async def test_jam(world):
     """Die Leistung beim Messen ergibt die Grenze. Klemmt der Motor, haelt der Shelly an und die App sagt es."""
     m, c, dev = world
@@ -946,6 +1057,7 @@ async def test_backup_and_restore(world, tmp_path):
     m, c, dev = world
     a, b = m.add("Küche", "127.0.8.2", 21, 19), m.add("Bad", "127.0.8.4", 11, 9)
     a["power"] = {"close": 98.5, "open": 130.0}
+    a["buttons"] = {"kind": "ein", "swap": True}
     await c.put("/api/location", json=VIENNA)
     await c.put("/api/screen", json={"mode": "photos", "after": 10})
     plan = {"when": "sunset", "offset": 30, "days": [0], "all": False, "blinds": [b["id"]], "pos": 0}
@@ -966,8 +1078,8 @@ async def test_backup_and_restore(world, tmp_path):
     assert await upload(m, c, data) == 200
     assert not m.job["error"], m.job
     now = m.store.dump()
-    assert [(x["id"], x["name"], x["ip"], x["up"], x["down"], x["facing"], x.get("power")) for x in now["blinds"]] == \
-           [(x["id"], x["name"], x["ip"], x["up"], x["down"], x["facing"], x.get("power")) for x in before["blinds"]]
+    assert [(x["id"], x["name"], x["ip"], x["up"], x["down"], x["facing"], x.get("power"), x.get("buttons")) for x in now["blinds"]] == \
+           [(x["id"], x["name"], x["ip"], x["up"], x["down"], x["facing"], x.get("power"), x.get("buttons")) for x in before["blinds"]]
     assert now["schedules"] == before["schedules"] and now["settings"] == before["settings"]
     assert m.photos.names() == before["photos"] and open(m.photos.path(before["photos"][0]), "rb").read() == pic
     await until(lambda: m.rt[b["id"]].online)
