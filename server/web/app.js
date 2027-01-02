@@ -420,7 +420,7 @@ function makeCard(b) {
 }
 function paint(c, pos) {
   c.shade.style.transform = `translateY(${-(pos ?? 50)}%)`;
-  c.out.textContent = pos == null ? "?" : pos + " %";
+  c.out.hidden = pos == null; c.out.textContent = pos == null ? "" : pos + " %";
 }
 function status(b) {
   if (b.online === false) return b.error && b.error !== "Shelly nicht erreichbar" ? b.error : "Nicht erreichbar";

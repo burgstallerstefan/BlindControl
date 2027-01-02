@@ -82,6 +82,10 @@ const JPG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwY
     await touch.click("[data-all=close]"); await touch.waitForTimeout(500); await touch.click("[data-all=stop]"); await touch.waitForTimeout(3000);
     if ((await state()).blinds.some(b => b.state === "closing")) throw Error("faehrt nach Stopp weiter");
   });
+  await story("Unbekannte Position: kein Fragezeichen, nur der Hinweis darunter", async () => {
+    await nav(touch, "home");
+    eq(await touch.evaluate(() => { const c = [...cards.values()][0], look = p => { paint(c, p); return [c.out.checkVisibility(), c.out.textContent]; }, r = [look(null), look(40)]; render(); return r; }), [[false, ""], [true, "40 %"]], "Prozentfeld");
+  });
   await story("Handy und Touchscreen zeigen dasselbe", async () => {
     await nav(phone, "home"); await phone.locator(".card").filter({ hasText: "Bad" }).locator(".b-open").click();
     await touch.locator(".card").filter({ hasText: "Bad" }).locator("text=/Fährt hoch|Offen/").waitFor();
